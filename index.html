@@ -1064,8 +1064,8 @@ function buildRoadMesh() {
       uv.push(0, v, 1, v);
       if (k < k1) { const a = (k - k0) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
       for (const s of [-1, 1]) {
-        const wIn = w * s, wOut = (w + 1.6) * s;
-        const dropY = isBridgeIdx(i) ? RY[i] - 1.3 : RY[i] - 1.6;
+        const wIn = w * s, wOut = (w + (isBridgeIdx(i) ? 1.6 : 5.5)) * s;
+        const dropY = isBridgeIdx(i) ? RY[i] - 1.3 : RY[i] - 8.0;
         skPos.push(RX[i] + NX[i] * wIn, RY[i] + 0.02, RZ[i] + NZ[i] * wIn, RX[i] + NX[i] * wOut, dropY, RZ[i] + NZ[i] * wOut);
       }
       if (k < k1) {
@@ -1161,8 +1161,8 @@ function buildRoadMesh() {
       bUv.push(0, v, 1, v);
       if (k < kEnd) { const a = k * 2; bIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
       for (const s of [-1, 1]) {
-        const wIn = w * s, wOut = (w + 1.8) * s;
-        bSkPos.push(br.RX[k] + br.NX[k] * wIn, ySurf - 0.01, br.RZ[k] + br.NZ[k] * wIn, br.RX[k] + br.NX[k] * wOut, br.RY[k] - 1.8, br.RZ[k] + br.NZ[k] * wOut);
+        const wIn = w * s, wOut = (w + 5.5) * s;
+        bSkPos.push(br.RX[k] + br.NX[k] * wIn, ySurf - 0.01, br.RZ[k] + br.NZ[k] * wIn, br.RX[k] + br.NX[k] * wOut, br.RY[k] - 8.0, br.RZ[k] + br.NZ[k] * wOut);
       }
       if (k < kEnd) {
         const bL = bSkOff, bR = bSkOff + 2;
@@ -1377,8 +1377,8 @@ function finishTerrain({ geo, raw, pre }) {
     const onBridgeSpan = nr && !nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF - 4;
     if (nr && !onBridgeSpan) {
       dRoad = nr.d;
-      const flat = nr.w / 2 + 24;
-      h = lerp(nr.ry[nr.i] - 0.85, h, smooth((dRoad - flat) / 145));
+      const flat = nr.w / 2 + 42;
+      h = lerp(nr.ry[nr.i] - 0.25, h, smooth((dRoad - flat) / 145));
     }
     const rn = nearestIn(RIVER_IDX, x, z, 1);
     if (rn) {
@@ -3033,15 +3033,25 @@ function updatePlayer(dt) {
 
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
 let camDirX = 0, camDirZ = 1, camY = 3, garageYaw = 0.72, garagePitch = 0.24, garageDist = 5.4, garageDrag = false, garageLastX = 0, garageLastY = 0;
-addEventListener('pointerdown', (e) => { if (!started && e.target === renderer.domElement) { garageDrag = true; garageLastX = e.clientX; garageLastY = e.clientY; } });
+let driveDrag = false, driveYaw = 0, drivePitch = 0;
+addEventListener('pointerdown', (e) => {
+  if (e.target !== renderer.domElement || e.button !== 0) return;
+  garageLastX = e.clientX; garageLastY = e.clientY;
+  if (!started) garageDrag = true;
+  else if (!paused) driveDrag = true;
+});
 addEventListener('pointermove', (e) => {
   if (garageDrag) {
     garageYaw -= (e.clientX - garageLastX) * 0.008;
     garagePitch = clamp(garagePitch + (e.clientY - garageLastY) * 0.004, 0.06, 0.75);
     garageLastX = e.clientX; garageLastY = e.clientY;
+  } else if (driveDrag) {
+    driveYaw -= (e.clientX - garageLastX) * 0.008;
+    drivePitch = clamp(drivePitch + (e.clientY - garageLastY) * 0.005, -0.15, 0.72);
+    garageLastX = e.clientX; garageLastY = e.clientY;
   }
 });
-addEventListener('pointerup', () => { garageDrag = false; });
+addEventListener('pointerup', () => { garageDrag = false; driveDrag = false; });
 addEventListener('wheel', (e) => {
   if (!started && ready) garageDist = clamp(garageDist + e.deltaY * 0.004, 3.4, 9.5);
 }, { passive: true });
@@ -3082,11 +3092,19 @@ function updateCamera(dt) {
     const dl = Math.hypot(camDirX, camDirZ) || 1;
     camDirX /= dl; camDirZ /= dl;
     camY = lerp(camY, car.y + 2.55, 1 - Math.exp(-dt * 14.0));
-    camPos.set(car.x - camDirX * 5.6, camY, car.z - camDirZ * 5.6);
+    if (!driveDrag) {
+      driveYaw = lerp(driveYaw, 0, 1 - Math.exp(-dt * 5.0));
+      drivePitch = lerp(drivePitch, 0, 1 - Math.exp(-dt * 5.0));
+    }
+    const cs = Math.cos(driveYaw), sn = Math.sin(driveYaw);
+    const lookDirX = camDirX * cs - camDirZ * sn, lookDirZ = camDirX * sn + camDirZ * cs;
+    const freeLook = Math.abs(driveYaw) > 0.01 || Math.abs(drivePitch) > 0.01;
+    camPos.set(car.x - lookDirX * 5.6, camY + Math.sin(drivePitch) * 3.8, car.z - lookDirZ * 5.6);
     const gh = Math.max(groundHeight(camPos.x, camPos.z), WATER) + 0.7;
     if (camPos.y < gh) camPos.y = gh;
     camera.position.copy(camPos);
-    camera.lookAt(car.x + fX * 4.5, car.y + 1.12, car.z + fZ * 4.5);
+    if (freeLook) camera.lookAt(car.x, car.y + 1.05, car.z);
+    else camera.lookAt(car.x + fX * 4.5, car.y + 1.12, car.z + fZ * 4.5);
   } else if (camMode === 1) {
     carMesh.updateMatrixWorld();
     camera.position.copy(carMesh.localToWorld(_v1.set(0, 1.15, 0.35)));
