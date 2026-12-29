@@ -458,7 +458,7 @@
 <div id="popup"></div>
 
 <div id="mapWrap"><canvas id="minimap" width="196" height="196"></canvas></div>
-<div id="help">WASD drive · Space drift · C cam · N time · G neon · R reset · P graphics · Esc pause</div>
+<div id="help">WASD drive · Space drift · R handbrake/stop · Q/E signals · C cam · N time · G neon · T reset · P graphics · Esc pause</div>
 
 <div id="hud">
   <svg id="tachSvg" viewBox="0 0 210 150">
@@ -466,7 +466,11 @@
     <path id="tachArc" d="M 22 128 A 88 88 0 1 1 188 128" fill="none" stroke="#38bdf8" stroke-width="9" stroke-linecap="round" stroke-dasharray="368" stroke-dashoffset="368" />
   </svg>
   <div class="hudInner">
-    <div id="speed">0</div>
+    <div style="display:flex;align-items:center;gap:14px">
+      <span id="sigIndL" style="font-size:18px;font-weight:900;color:#fbbf24;opacity:0.15">◀</span>
+      <div id="speed">0</div>
+      <span id="sigIndR" style="font-size:18px;font-weight:900;color:#fbbf24;opacity:0.15">▶</span>
+    </div>
     <div id="unit">KM/H</div>
     <div class="hudMeta">
       <div id="gear">N</div>
@@ -2080,6 +2084,19 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
     wheels.push(w); if (az > 0) pivots.push(pivot);
   }
 
+  if (isPlayer || hasEffects) {
+    const sigLMat = new THREE.MeshStandardMaterial({ color: 0xff9800, emissive: 0xff8800, emissiveIntensity: 0 });
+    const sigRMat = new THREE.MeshStandardMaterial({ color: 0xff9800, emissive: 0xff8800, emissiveIntensity: 0 });
+    const sigGeo = new THREE.BoxGeometry(0.16, 0.06, 0.08);
+    const sigY = (spec && spec.shape === 'truck') ? 0.88 : ((spec && (spec.shape === 'box' || spec.shape === 'suv')) ? 0.74 : 0.56);
+    const sigZBack = (spec && spec.shape === 'truck') ? -2.56 : -2.21;
+    for (const zPos of [2.20, sigZBack]) {
+      const mL = new THREE.Mesh(sigGeo, sigLMat); mL.position.set(0.86, sigY, zPos);
+      const mR = new THREE.Mesh(sigGeo, sigRMat); mR.position.set(-0.86, sigY, zPos);
+      g.add(mL, mR);
+    }
+    g.userData.sigLMat = sigLMat; g.userData.sigRMat = sigRMat;
+  }
   if (isPlayer) {
     const lights = [];
     for (const s of [-1, 1]) {
@@ -2627,12 +2644,13 @@ function updateCops(dt) {
   }
 }
 
+let turnSig = 0; // -1 left (Q), 0 off, 1 right (E)
 function updatePlayer(dt) {
   if (busted || (gameMode === 'trouble' && troubleCountdown > 0)) return;
   const fX = Math.sin(car.heading), fZ = Math.cos(car.heading);
   const rX = -fZ, rZ = fX;
   let vF = car.vx * fX + car.vz * fZ, vR = car.vx * rX + car.vz * rZ;
-  const thr = keys.KeyW || keys.ArrowUp, brk = keys.KeyS || keys.ArrowDown, hb = keys.Space;
+  const thr = keys.KeyW || keys.ArrowUp, brk = keys.KeyS || keys.ArrowDown, hb = keys.Space, parkBrk = keys.KeyR;
   const steerIn = ((keys.KeyA || keys.ArrowLeft) ? 1 : 0) - ((keys.KeyD || keys.ArrowRight) ? 1 : 0);
 
   // Speed-sensitive progressive steering (surgical at highway speeds, full lock at low speeds)
@@ -2656,14 +2674,20 @@ function updatePlayer(dt) {
     else { vF = Math.max(vF - 8.5 * dt, -15); longAcc -= 8.5; }
   }
   if (hb) { vF -= Math.sign(vF) * Math.min(Math.abs(vF), 5.5 * dt); longAcc -= Math.sign(vF) * 5.5; }
+  if (parkBrk) {
+    if (Math.abs(vF) > 0.25) { const dec = Math.min(Math.abs(vF), 44 * dt); vF -= Math.sign(vF) * dec; longAcc -= Math.sign(vF) * 44; }
+    else { vF = 0; vR = 0; }
+  }
   const rr = onRoad ? 0.24 : 1.5;
   vF -= Math.sign(vF) * Math.min(Math.abs(vF), (rr + 0.00055 * vF * vF) * dt);
   if (inWater) vF *= Math.exp(-1.8 * dt);
 
   const hf = groundHeight(car.x + fX * 1.5, car.z + fZ * 1.5), hbk = groundHeight(car.x - fX * 1.5, car.z - fZ * 1.5);
   const hr = groundHeight(car.x + rX, car.z + rZ), hl = groundHeight(car.x - rX, car.z - rZ);
-  vF -= 9.8 * clamp((hf - hbk) / 3, -1, 1) * 0.9 * dt;
-  vR -= 9.8 * clamp((hr - hl) / 2, -1, 1) * 0.6 * dt;
+  if (!parkBrk || Math.abs(vF) > 0.1) {
+    vF -= 9.8 * clamp((hf - hbk) / 3, -1, 1) * 0.9 * dt;
+    vR -= 9.8 * clamp((hr - hl) / 2, -1, 1) * 0.6 * dt;
+  }
 
   // Sim-style bicycle / yaw-momentum model for smooth steering & progressive drifting
   const speedNorm = clamp(sp / 4.5, 0, 1);
@@ -2696,6 +2720,9 @@ function updatePlayer(dt) {
 
   car.vx = nfX * vF + nrX * vR;
   car.vz = nfZ * vF + nrZ * vR;
+  if (parkBrk && Math.hypot(car.vx, car.vz) < 1.2 && !thr) {
+    car.vx = car.vz = vF = vR = car.yawRate = 0;
+  }
 
   car.x = clamp(car.x + car.vx * dt, -HALF + 60, HALF - 60);
   car.z = clamp(car.z + car.vz * dt, -HALF + 60, HALF - 60);
@@ -2786,7 +2813,13 @@ function updatePlayer(dt) {
   for (const w of ud.wheels) w.rotation.x += vF * dt / 0.36;
   for (const p of ud.pivots) p.rotation.y = wheelAngle * 1.15;
   const isDark = CFG.timeIdx >= 2;
-  ud.tail.emissiveIntensity = (isDark ? 7 : 2.0) * (brk && vF > 0.5 ? 2.8 : 1);
+  ud.tail.emissiveIntensity = (isDark ? 7 : 2.0) * (((brk && vF > 0.5) || parkBrk) ? 2.8 : 1);
+  const blink = (Math.floor(simTime * 2.6) % 2 === 0);
+  const sigOnL = turnSig === -1 && blink, sigOnR = turnSig === 1 && blink;
+  if (ud.sigLMat) ud.sigLMat.emissiveIntensity = sigOnL ? 12 : (turnSig === -1 ? 0.3 : 0);
+  if (ud.sigRMat) ud.sigRMat.emissiveIntensity = sigOnR ? 12 : (turnSig === 1 ? 0.3 : 0);
+  $('sigIndL').style.opacity = sigOnL ? '1' : '0.15';
+  $('sigIndR').style.opacity = sigOnR ? '1' : '0.15';
 
   // Exhaust fire: triggers on upshifts, high-RPM throttle lift, redline pops, and handbrake drifts!
   const thrN = thr ? 1 : 0;
@@ -3984,7 +4017,9 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyP') $('panel').classList.toggle('open');
   if (e.code === 'KeyU') toggleUncap();
   if (e.code === 'KeyB') { CFG.blur = !CFG.blur; syncUI(); popup(CFG.blur ? 'MOTION BLUR ON' : 'MOTION BLUR OFF'); }
-  if (e.code === 'KeyR') { const nr = nearestRoad(car.x, car.z, 6); placeOnRoad(nr ? nr.i : 0); havePrev = false; }
+  if (e.code === 'KeyQ') turnSig = turnSig === -1 ? 0 : -1;
+  if (e.code === 'KeyE') turnSig = turnSig === 1 ? 0 : 1;
+  if (e.code === 'KeyT') { const nr = nearestRoad(car.x, car.z, 6); placeOnRoad(nr ? nr.i : 0); havePrev = false; }
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
@@ -4028,6 +4063,7 @@ function mpLocalPacket() {
     vF: +car.vF.toFixed(1), st: +car.steer.toFixed(2),
     brk: (keys.KeyS || keys.ArrowDown) ? 1 : 0,
     fl: car.flameT > 0 ? 1 : 0,
+    ts: turnSig,
     al: busted ? 0 : 1,
     ti: CFG.timeIdx,
   };
@@ -4060,6 +4096,9 @@ function mpApplyState(st) {
   r.tx = st.x; r.ty = st.y; r.tz = st.z;
   r.tq.set(st.qx, st.qy, st.qz, st.qw);
   r.vF = Number(st.vF) || 0; r.st = Number(st.st) || 0; r.brk = !!st.brk; r.fl = !!st.fl; r.alive = st.al !== 0;
+  const rBlink = Math.floor(simTime * 2.6) % 2 === 0;
+  if (r.mesh.userData.sigLMat) r.mesh.userData.sigLMat.emissiveIntensity = (st.ts === -1 && rBlink) ? 12 : 0;
+  if (r.mesh.userData.sigRMat) r.mesh.userData.sigRMat.emissiveIntensity = (st.ts === 1 && rBlink) ? 12 : 0;
   r.lastSeen = performance.now();
 }
 function mpClose() {
