@@ -3003,8 +3003,30 @@ function renderLeaderboard() {
   const el = $('menuLeaderboard');
   if (!el) return;
   const rows = loadLeaderboard();
-  if (!rows.length) { el.innerHTML = '<div style="opacity:0.55">No scores recorded yet.</div>'; return; }
-  el.innerHTML = rows.map((r, i) => `<div style="display:flex;justify-content:space-between;gap:8px"><span><b style="color:${i === 0 ? '#fbbf24' : '#5dffb0'}">#${i + 1}</b> ${String(r.name).slice(0, 14)} · <span style="opacity:0.65">${String(r.car).slice(0, 14)}</span></span><b>${Number(r.pts).toLocaleString()}</b></div>`).join('');
+  el.textContent = '';
+  if (!rows.length) {
+    const empty = document.createElement('div');
+    empty.style.opacity = '0.55';
+    empty.textContent = 'No scores recorded yet.';
+    el.appendChild(empty);
+    return;
+  }
+  rows.forEach((r, i) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:space-between;gap:8px';
+    const left = document.createElement('span');
+    const rank = document.createElement('b');
+    rank.style.color = i === 0 ? '#fbbf24' : '#5dffb0';
+    rank.textContent = `#${i + 1}`;
+    const carSpan = document.createElement('span');
+    carSpan.style.opacity = '0.65';
+    carSpan.textContent = String(r.car || '').slice(0, 14);
+    left.append(rank, ' ', String(r.name || 'Guest').slice(0, 14), ' · ', carSpan);
+    const pts = document.createElement('b');
+    pts.textContent = Number(r.pts || 0).toLocaleString();
+    row.append(left, pts);
+    el.appendChild(row);
+  });
 }
 function recordTopScore(pts) {
   const p = Math.floor(pts);
@@ -3423,28 +3445,33 @@ function mpLocalPacket() {
   };
 }
 function mpApplyState(st) {
-  if (!st || !st.id || st.id === mpMyId) return;
+  if (!st || typeof st.id !== 'string' || st.id === mpMyId) return;
+  if (![st.x, st.y, st.z, st.qx, st.qy, st.qz, st.qw].every(Number.isFinite)) return;
+  const ci = clamp(st.ci | 0, 0, CAR_SPECS.length - 1);
+  const paintHex = (typeof st.p === 'number' && Number.isFinite(st.p)) ? (st.p >>> 0) & 0xffffff : CAR_SPECS[ci].paint;
+  const ni = clamp(st.ni | 0, 0, NEONS.length - 1);
   let r = remotes.get(st.id);
-  if (!r || r.carIdx !== st.ci) {
+  if (!r && remotes.size >= 16) return;
+  if (!r || r.carIdx !== ci) {
     if (r) scene.remove(r.mesh);
-    const spec = CAR_SPECS[st.ci] || CAR_SPECS[0];
-    const mesh = makeCar(st.p || spec.paint, false, spec, true);
+    const spec = CAR_SPECS[ci];
+    const mesh = makeCar(paintHex, false, spec, true);
     mesh.position.set(st.x, st.y, st.z);
     scene.add(mesh);
-    r = { mesh, carIdx: st.ci, paint: st.p, neonIdx: st.ni, tx: st.x, ty: st.y, tz: st.z, tq: new THREE.Quaternion(st.qx, st.qy, st.qz, st.qw), vF: st.vF, st: st.st, brk: st.brk, fl: st.fl, lastSeen: performance.now() };
+    r = { mesh, carIdx: ci, paint: paintHex, neonIdx: ni, tx: st.x, ty: st.y, tz: st.z, tq: new THREE.Quaternion(st.qx, st.qy, st.qz, st.qw), vF: Number(st.vF) || 0, st: Number(st.st) || 0, brk: !!st.brk, fl: !!st.fl, lastSeen: performance.now() };
     remotes.set(st.id, r);
   }
-  if (r.paint !== st.p) { r.paint = st.p; r.mesh.userData.paint.color.setHex(st.p); }
-  if (r.neonIdx !== st.ni) {
-    r.neonIdx = st.ni;
-    const N = NEONS[st.ni] || NEONS[0];
+  if (r.paint !== paintHex) { r.paint = paintHex; r.mesh.userData.paint.color.setHex(paintHex); }
+  if (r.neonIdx !== ni) {
+    r.neonIdx = ni;
+    const N = NEONS[ni];
     r.mesh.userData.neonMat.color.setHex(N.hex);
     r.mesh.userData.neonMat.emissive.setHex(N.hex);
     r.mesh.userData.neonMat.emissiveIntensity = N.hex ? 6.5 : 0;
   }
   r.tx = st.x; r.ty = st.y; r.tz = st.z;
   r.tq.set(st.qx, st.qy, st.qz, st.qw);
-  r.vF = st.vF; r.st = st.st; r.brk = st.brk; r.fl = st.fl;
+  r.vF = Number(st.vF) || 0; r.st = Number(st.st) || 0; r.brk = !!st.brk; r.fl = !!st.fl;
   r.lastSeen = performance.now();
 }
 function mpClose() {
