@@ -850,14 +850,14 @@ let gOnRoad = false;
 function groundHeight(x, z) {
   let h = sampleTerrain(x, z);
   gOnRoad = false;
-  const nr = nearestAnyRoad(x, z, 1);
+  const nr = nearestAnyRoad(x, z, 2);
   if (nr) {
     const i = nr.i, ex = x - nr.rx[i], ez = z - nr.rz[i];
     const lat = ex * nr.nx[i] + ez * nr.nz[i];
-    if (Math.abs(lat) < nr.w / 2 + 0.4) {
+    if (Math.abs(lat) < nr.w / 2 + 1.4) {
       const along = ex * nr.tx[i] + ez * nr.tz[i];
       const j = nr.isBranch ? clamp(along >= 0 ? i + 1 : i - 1, 0, nr.m - 1) : (along >= 0 ? (i + 1) % nr.m : (i - 1 + nr.m) % nr.m);
-      h = Math.max(h, lerp(nr.ry[i], nr.ry[j], Math.min(1, Math.abs(along) / (nr.sp || SP))) + 0.03);
+      h = lerp(nr.ry[i], nr.ry[j], Math.min(1, Math.abs(along) / (nr.sp || SP))) + 0.03;
       gOnRoad = true;
     }
   }
@@ -2204,7 +2204,7 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
   const g = new THREE.Group();
   const geos = ((isPlayer || hasEffects) && spec) ? buildPlayerAero(spec) : CAR_GEOS;
   const paint = isPlayer
-    ? new THREE.MeshPhysicalMaterial({ color, metalness: 0.68, roughness: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.02, envMapIntensity: 2.3 })
+    ? new THREE.MeshPhysicalMaterial({ color, metalness: 0.72, roughness: 0.14, clearcoat: 1.0, clearcoatRoughness: 0.015, envMapIntensity: 2.8 })
     : new THREE.MeshStandardMaterial({ color, metalness: 0.58, roughness: 0.22, envMapIntensity: 1.6 });
   if (envRT) paint.envMap = envRT.texture;
   envMats.push(paint);
@@ -2997,9 +2997,9 @@ function updatePlayer(dt) {
   car.onRoad = gOnRoad;
   car.y = car.onRoad ? gh : (gh > car.y ? lerp(car.y, gh, 1 - Math.exp(-dt * 30)) : lerp(car.y, gh, 1 - Math.exp(-dt * 18)));
 
-  // Off-road dirt vibration & suspension shake
-  const dirtJitter = (!car.onRoad && sp > 2.5) ? clamp(sp / 36, 0.08, 0.42) : 0;
-  if (dirtJitter > 0) shake = Math.max(shake, dirtJitter * 0.72);
+  // Off-road dirt vibration & suspension shake (never triggers on asphalt)
+  const dirtJitter = (!car.onRoad && sp > 4.0) ? clamp(sp / 38, 0.08, 0.36) : 0;
+  if (dirtJitter > 0) shake = Math.max(shake, dirtJitter * 0.65);
 
   // Terrain orientation + subtle suspension body roll & squat/dive pitch
   const targetRoll = clamp(-car.yawRate * sp * 0.0022 - vR * 0.004, -0.065, 0.065) + (dirtJitter > 0 ? Math.sin(simTime * 34) * 0.022 * dirtJitter : 0);
@@ -3391,7 +3391,7 @@ const gradeMat = new THREE.ShaderMaterial({
   uniforms: {
     tColor: { value: null }, tBloom: { value: null }, uUseBloom: { value: 1 }, bloomStrength: { value: 0.42 },
     time: { value: 0 }, exposure: { value: 1.0 },
-    saturation: { value: 1.16 }, contrast: { value: 1.10 },
+    saturation: { value: 1.18 }, contrast: { value: 1.12 },
     lift: { value: new THREE.Vector3(0.0, 0.005, 0.016) }, gamma: { value: new THREE.Vector3(1.0, 1.0, 1.02) }, gain: { value: new THREE.Vector3(1.04, 1.0, 0.95) },
     tint: { value: new THREE.Vector3(1.0, 1.0, 1.0) }, vignette: { value: 0.30 }, grain: { value: 0.025 },
   },
