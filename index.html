@@ -890,14 +890,14 @@ function buildRoad() {
     [-6000, 600], [-5600, -3200],
   ];
   const baseCurve = new THREE.CatmullRomCurve3(wp.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
-  const NC = 68, ctrl = [];
+  const NC = 110, ctrl = [];
   for (let k = 0; k < NC; k++) {
     const t = k / NC;
     const pt = baseCurve.getPointAt(t);
     const tan = baseCurve.getTangentAt(t);
     const nx = -tan.z, nz = tan.x;
-    const bridgeMask = Math.abs(t - 0.43) < 0.06 ? 0.15 : 1.0;
-    const wiggle = (Math.sin(k * 1.25) * 440 + Math.cos(k * 2.1) * 240 + noise2(k * 0.65, 3.1) * 460) * bridgeMask;
+    const bridgeMask = Math.abs(t - 0.43) < 0.06 ? 0.12 : 1.0;
+    const wiggle = (Math.sin(k * 1.45) * 680 + Math.cos(k * 2.3) * 380 + noise2(k * 0.75, 3.1) * 580) * bridgeMask;
     ctrl.push(new THREE.Vector3(pt.x + nx * wiggle, 0, pt.z + nz * wiggle));
   }
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
@@ -1330,13 +1330,17 @@ function makeTerrainMaterial() {
         vec3 grassBase = mix(vec3(0.11, 0.28, 0.09), vec3(0.24, 0.46, 0.14), nBig);
         vec3 grassC = mix(grassBase, vec3(0.34, 0.45, 0.15), nBlade * 0.45) * (0.78 + 0.38 * nBlade);
         vec3 sandC = vec3(0.84, 0.75, 0.54) * (0.9 + 0.12 * nSm);
+        vec3 snowC = vec3(0.91, 0.94, 0.99) * (0.94 + 0.06 * nSm);
+        float mtnSnow = smoothstep(uWater + 85.0, uWater + 185.0, vWPos.y) * smoothstep(0.35, 0.72, twn.y + (nBig - 0.5) * 0.30 + eroMask);
         float ao = clamp(0.85 + vEro * 0.12 + (twn.y - 0.5) * 0.22, 0.65, 1.05);
         vec3 tAlb = mix(rock, grassC, grass * (1.0 - shore)) * ao;
+        tAlb = mix(tAlb, snowC, mtnSnow * (1.0 - shore));
         tAlb = mix(tAlb, sandC, shore);
         diffuseColor.rgb = tAlb;
         float tRough = mix(0.88, 0.85, grass);
+        tRough = mix(tRough, 0.58, mtnSnow);
         tRough = mix(tRough, 0.32, shore);
-        float tSnow = grass;
+        float tSnow = max(grass, mtnSnow);
       `)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tRough;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
