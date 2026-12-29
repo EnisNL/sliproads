@@ -863,10 +863,10 @@ function groundHeight(x, z) {
 // ROAD, RIVERS, BRIDGES, GUARDRAILS, STREETLAMPS
 // =====================================================================================
 function buildRoad() {
-  const ctrl = [], NC = 58;
+  const ctrl = [], NC = 60;
   for (let k = 0; k < NC; k++) {
     const a = k / NC * Math.PI * 2;
-    const r = 3450 + 940 * Math.sin(a * 4.0) + 620 * Math.cos(a * 7.0) + 780 * noise2(Math.cos(a) * 1.5 + 7, Math.sin(a) * 1.5 + 3) + 420 * noise2(Math.cos(a) * 4.2 - 2, Math.sin(a) * 4.2 + 9);
+    const r = 3450 + 1050 * Math.sin(a * 4.0) + 720 * Math.cos(a * 7.0) + 820 * noise2(Math.cos(a) * 1.6 + 7, Math.sin(a) * 1.6 + 3) + 460 * noise2(Math.cos(a) * 4.4 - 2, Math.sin(a) * 4.4 + 9);
     ctrl.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
   }
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
@@ -890,12 +890,11 @@ function buildRoad() {
   let ry = new Float32Array(M);
   for (let i = 0; i < M; i++) {
     const t = (i / M) * Math.PI * 2;
-    const climb = 340 * Math.pow(Math.max(0, Math.sin(t)), 1.45) + 250 * Math.pow(Math.max(0, Math.sin(t * 2 + 1.1)), 1.4);
-    ry[i] = mountain(RX[i], RZ[i]) + climb;
+    const climb = 110 * Math.pow(Math.max(0, Math.sin(t)), 1.4) + 75 * Math.pow(Math.max(0, Math.sin(t * 2 + 1.1)), 1.4);
+    ry[i] = mountain(RX[i], RZ[i]) * 0.65 + climb + 32;
   }
-  for (let p = 0; p < 2; p++) ry = blur(ry, 22);
-  for (let i = 0; i < M; i++) ry[i] = ry[i] * 0.94 + 26;
-  const maxD = 0.19 * SP;
+  for (let p = 0; p < 2; p++) ry = blur(ry, 36);
+  const maxD = 0.085 * SP;
   for (let p = 0; p < 6; p++) {
     for (let i = 0; i < M; i++) { const j = (i + 1) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
     for (let i = M - 1; i >= 0; i--) { const j = (i - 1 + M) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
@@ -922,22 +921,27 @@ function buildRoad() {
   }
   ROAD_IDX = makeIndex(RX, RZ);
 
-  // Build 4 clean 2-lane mountain-pass road splits filling the map
+  // Build 2 clean cross-interior 2-lane Y-fork road splits (curving inward, never overlapping the outer loop)
   BRANCHES = [];
-  const splits = [[0.08, 0.38], [0.24, 0.58], [0.46, 0.78], [0.68, 0.96]];
+  const splits = [[0.06, 0.56], [0.31, 0.81]];
   for (let sIdx = 0; sIdx < splits.length; sIdx++) {
     const i0 = Math.floor(splits[sIdx][0] * M), i1 = Math.floor(splits[sIdx][1] * M);
-    const bCtrl = [];
-    const p0 = new THREE.Vector3(RX[i0], 0, RZ[i0]), p1 = new THREE.Vector3(RX[i1], 0, RZ[i1]);
-    const dir = new THREE.Vector3().subVectors(p1, p0);
-    const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
-    for (let k = 0; k <= 10; k++) {
-      const f = k / 10;
-      const pt = new THREE.Vector3().lerpVectors(p0, p1, f);
-      const sway = Math.sin(f * Math.PI) * (sIdx % 2 === 0 ? 520 : -520) + Math.sin(f * Math.PI * 3) * 240;
-      if (k > 0 && k < 10) pt.addScaledVector(perp, sway);
-      bCtrl.push(pt);
-    }
+    const p0 = new THREE.Vector3(RX[i0], 0, RZ[i0]);
+    const p1 = new THREE.Vector3(RX[i1], 0, RZ[i1]);
+    // Step cleanly off the main road tangent toward the interior
+    const in0 = new THREE.Vector3(-p0.x, 0, -p0.z).normalize();
+    const in1 = new THREE.Vector3(-p1.x, 0, -p1.z).normalize();
+    const mid = new THREE.Vector3((p0.x + p1.x) * 0.25, 0, (p0.z + p1.z) * 0.25);
+    const sidePerp = new THREE.Vector3(-in0.z, 0, in0.x).multiplyScalar(sIdx === 0 ? 450 : -450);
+    const bCtrl = [
+      p0,
+      p0.clone().addScaledVector(new THREE.Vector3(TX[i0], 0, TZ[i0]), 65).addScaledVector(in0, 55),
+      p0.clone().lerp(mid, 0.55).addScaledVector(sidePerp, 0.6),
+      mid.clone().add(sidePerp),
+      p1.clone().lerp(mid, 0.55).addScaledVector(sidePerp, 0.6),
+      p1.clone().addScaledVector(new THREE.Vector3(-TX[i1], 0, -TZ[i1]), 65).addScaledVector(in1, 55),
+      p1,
+    ];
     const bCurve = new THREE.CatmullRomCurve3(bCtrl, false, 'centripetal');
     const bLen = bCurve.getLength(), bM = Math.max(40, Math.round(bLen / 3.0)), bSP = bLen / (bM - 1);
     const bPts = bCurve.getSpacedPoints(bM - 1);
@@ -947,12 +951,12 @@ function buildRoad() {
     for (let i = 0; i < bM; i++) {
       bRX[i] = bPts[i].x; bRZ[i] = bPts[i].z;
       const f = i / (bM - 1);
-      const endBlend = smooth(Math.min(f * 6, (1 - f) * 6));
+      const endBlend = smooth(Math.min(f * 8, (1 - f) * 8));
       const endH = lerp(RY[i0], RY[i1], f);
-      const mH = mountain(bRX[i], bRZ[i]) * 0.94 + 26;
-      bRY[i] = lerp(endH, Math.max(mH, WATER + 5), endBlend);
+      const mH = mountain(bRX[i], bRZ[i]) * 0.65 + 42;
+      bRY[i] = lerp(endH, Math.max(mH, WATER + 6), endBlend);
     }
-    const bMaxD = 0.16 * bSP;
+    const bMaxD = 0.085 * bSP;
     for (let p = 0; p < 4; p++) {
       for (let i = 1; i < bM - 1; i++) bRY[i] = clamp(bRY[i], bRY[i - 1] - bMaxD, bRY[i - 1] + bMaxD);
       for (let i = bM - 2; i >= 1; i--) bRY[i] = clamp(bRY[i], bRY[i + 1] - bMaxD, bRY[i + 1] + bMaxD);
@@ -2826,15 +2830,21 @@ function updatePlayer(dt) {
     if (Math.abs(vF) > 0.25) { const dec = Math.min(Math.abs(vF), 24 * dt); vF -= Math.sign(vF) * dec; longAcc -= Math.sign(vF) * 24; }
     else { vF = 0; vR = 0; }
   }
-  const rr = onRoad ? 0.24 : 1.5;
-  vF -= Math.sign(vF) * Math.min(Math.abs(vF), (rr + 0.00055 * vF * vF) * dt);
+  // Engine braking when off-gas so the car naturally slows down even downhill
+  if (!thr && !brk && !parkBrk && Math.abs(vF) > 0.2) {
+    const eb = Math.min(Math.abs(vF), (2.4 + 0.018 * Math.abs(vF)) * dt);
+    vF -= Math.sign(vF) * eb;
+  }
+  const rr = onRoad ? 0.35 : 1.7;
+  vF -= Math.sign(vF) * Math.min(Math.abs(vF), (rr + 0.00065 * vF * vF) * dt);
   if (inWater) vF *= Math.exp(-1.8 * dt);
 
   const hf = groundHeight(car.x + fX * 1.5, car.z + fZ * 1.5), hbk = groundHeight(car.x - fX * 1.5, car.z - fZ * 1.5);
   const hr = groundHeight(car.x + rX, car.z + rZ), hl = groundHeight(car.x - rX, car.z - rZ);
   if (!parkBrk || Math.abs(vF) > 0.1) {
-    vF -= 9.8 * clamp((hf - hbk) / 3, -1, 1) * 0.9 * dt;
-    vR -= 9.8 * clamp((hr - hl) / 2, -1, 1) * 0.6 * dt;
+    const slope = clamp((hf - hbk) / 3, -1, 1);
+    if (slope > 0 || thr) vF -= 9.8 * slope * 0.25 * dt;
+    vR -= 9.8 * clamp((hr - hl) / 2, -1, 1) * 0.4 * dt;
   }
 
   // Sim-style bicycle / yaw-momentum model for smooth steering & progressive drifting
