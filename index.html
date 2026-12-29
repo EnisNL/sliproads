@@ -599,10 +599,18 @@ function mountain(x, z) {
   // Southern Mariana Keys island chain
   const keyD = Math.hypot((x + 1800) / 3600, (z - 11800) / 2100);
   const keys = (1.0 - smooth((keyD - 0.55) / 0.4)) * (0.5 + 0.5 * fbm(x * 0.0008, z * 0.0008, 2));
-  // Rolling tropical hills (Lummox North & Kelly West) + flatter Vice-Dale SE metro
-  const hills = ridged(x * 0.00028 + 5, z * 0.00028 - 3) * 95 * (z < -2000 ? 1.15 : (x < -1500 ? 0.9 : 0.35));
+  // Rolling tropical hills + 4 tall northern mountain peaks (Lummox / North side)
+  const hills = ridged(x * 0.00028 + 5, z * 0.00028 - 3) * 85 * (z < -2000 ? 1.1 : (x < -1500 ? 0.85 : 0.32));
+  let peaks4 = 0;
+  for (const [px, pz, ph, pr] of [[-3800, -7600, 320, 1500], [-1300, -8800, 360, 1550], [1500, -8600, 340, 1550], [3900, -7200, 310, 1450]]) {
+    const pd = Math.hypot(x - px, z - pz) / pr;
+    if (pd < 1.35) {
+      const m = 1.0 - smooth((pd - 0.15) / 1.2);
+      peaks4 += ph * m * (0.78 + 0.32 * ridged(x * 0.0006 + px, z * 0.0006 + pz));
+    }
+  }
   const detail = fbm(x * 0.0012, z * 0.0012, 3) * 18;
-  const baseH = (land * 22 + keys * 16 + hills * land + detail * land) - lakeCut * 48;
+  const baseH = (land * 22 + keys * 16 + hills * land + peaks4 + detail * land) - lakeCut * 48;
   return lerp(-55, baseH, Math.max(land, keys));
 }
 // Hydraulic droplet erosion
@@ -872,12 +880,14 @@ function groundHeight(x, z) {
 // ROAD, RIVERS, BRIDGES, GUARDRAILS, STREETLAMPS
 // =====================================================================================
 function buildRoad() {
-  // GTA 6 Leonida outer coastal & keys highway loop
+  // GTA 6 Leonida outer loop weaving around the 4 northern mountain peaks + Keys bridge
   const wp = [
-    [0, -9200], [3200, -8400], [5100, -5600], [5700, -1800],
+    [-4600, -6400], [-5200, -8400], [-3000, -9600], [-2100, -7600],
+    [-1000, -10400], [600, -8200], [1800, -10300], [3400, -9200],
+    [5200, -7600], [5100, -5200], [5700, -1800],
     [5900, 1800], [5200, 5400], [3400, 8200], [1200, 10800],
     [-1600, 12200], [-4200, 11400], [-5200, 8200], [-5600, 4400],
-    [-6000, 600], [-5600, -3200], [-4600, -6800], [-2400, -8800],
+    [-6000, 600], [-5600, -3200],
   ];
   const baseCurve = new THREE.CatmullRomCurve3(wp.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
   const NC = 68, ctrl = [];
@@ -914,8 +924,8 @@ function buildRoad() {
     const mh = mountain(RX[i], RZ[i]);
     ry[i] = Math.max(mh * 0.65 + 6, WATER + 5.5);
   }
-  for (let p = 0; p < 2; p++) ry = blur(ry, 28);
-  const maxD = 0.065 * SP;
+  for (let p = 0; p < 2; p++) ry = blur(ry, 24);
+  const maxD = 0.095 * SP;
   for (let p = 0; p < 6; p++) {
     for (let i = 0; i < M; i++) { const j = (i + 1) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
     for (let i = M - 1; i >= 0; i--) { const j = (i - 1 + M) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
@@ -941,52 +951,8 @@ function buildRoad() {
   }
   ROAD_IDX = makeIndex(RX, RZ);
 
-  // 3 Clean Cross-Leonida 2-lane highways (North-South Spine, East-West Kelly-Vice, Mariana-Vice)
+  // No interior roads in the middle
   BRANCHES = [];
-  const splits = [
-    { i0: Math.floor(0.01 * M), i1: Math.floor(0.32 * M), mid: [[400, -4500], [800, -500], [2800, 3400]] },
-    { i0: Math.floor(0.76 * M), i1: Math.floor(0.26 * M), mid: [[-2600, -1400], [200, -200], [3200, 1200]] },
-    { i0: Math.floor(0.64 * M), i1: Math.floor(0.36 * M), mid: [[-2200, 4800], [800, 4600], [3400, 5000]] },
-  ];
-  for (const sp of splits) {
-    const p0 = new THREE.Vector3(RX[sp.i0], 0, RZ[sp.i0]), p1 = new THREE.Vector3(RX[sp.i1], 0, RZ[sp.i1]);
-    const rawCurve = new THREE.CatmullRomCurve3([p0, ...sp.mid.map(([x, z]) => new THREE.Vector3(x, 0, z)), p1], false, 'centripetal');
-    const bCtrl = [];
-    for (let k = 0; k <= 14; k++) {
-      const f = k / 14;
-      const pt = rawCurve.getPointAt(f);
-      const tan = rawCurve.getTangentAt(f);
-      const env = Math.sin(f * Math.PI);
-      const sway = env * (Math.sin(f * Math.PI * 5) * 320 + Math.sin(f * Math.PI * 9) * 150);
-      bCtrl.push(new THREE.Vector3(pt.x - tan.z * sway, 0, pt.z + tan.x * sway));
-    }
-    const bCurve = new THREE.CatmullRomCurve3(bCtrl, false, 'centripetal');
-    const bLen = bCurve.getLength(), bM = Math.max(60, Math.round(bLen / 4.0)), bSP = bLen / (bM - 1);
-    const bPts = bCurve.getSpacedPoints(bM - 1);
-    const bRX = new Float32Array(bM), bRZ = new Float32Array(bM);
-    let bRY = new Float32Array(bM);
-    const bTX = new Float32Array(bM), bTZ = new Float32Array(bM), bNX = new Float32Array(bM), bNZ = new Float32Array(bM);
-    for (let i = 0; i < bM; i++) {
-      bRX[i] = bPts[i].x; bRZ[i] = bPts[i].z;
-      const f = i / (bM - 1);
-      const endBlend = smooth(Math.min(f * 8, (1 - f) * 8));
-      const endH = lerp(RY[sp.i0], RY[sp.i1], f);
-      const mH = Math.max(mountain(bRX[i], bRZ[i]) * 0.65 + 6, WATER + 5.5);
-      bRY[i] = lerp(endH, mH, endBlend);
-    }
-    const bMaxD = 0.065 * bSP;
-    for (let p = 0; p < 4; p++) {
-      for (let i = 1; i < bM - 1; i++) bRY[i] = clamp(bRY[i], bRY[i - 1] - bMaxD, bRY[i - 1] + bMaxD);
-      for (let i = bM - 2; i >= 1; i--) bRY[i] = clamp(bRY[i], bRY[i + 1] - bMaxD, bRY[i + 1] + bMaxD);
-    }
-    bRY[0] = RY[sp.i0]; bRY[bM - 1] = RY[sp.i1];
-    for (let i = 0; i < bM; i++) {
-      const a = Math.min(bM - 1, i + 1), b = Math.max(0, i - 1);
-      const tx = bRX[a] - bRX[b], tz = bRZ[a] - bRZ[b], l = Math.hypot(tx, tz) || 1;
-      bTX[i] = tx / l; bTZ[i] = tz / l; bNX[i] = -bTZ[i]; bNZ[i] = bTX[i];
-    }
-    BRANCHES.push({ RX: bRX, RY: bRY, RZ: bRZ, TX: bTX, TZ: bTZ, NX: bNX, NZ: bNZ, M: bM, SP: bSP, W: SPLIT_W, i0: sp.i0, i1: sp.i1, IDX: makeIndex(bRX, bRZ) });
-  }
 }
 
 function buildRivers() {
