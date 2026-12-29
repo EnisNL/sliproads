@@ -176,6 +176,11 @@
         <button class="secBtn" id="btnModeFree" style="margin-top:0;border-color:#5dffb0;color:#5dffb0">FREE DRIVE</button>
         <button class="secBtn troubleBtn off" id="btnModeTrouble" style="margin-top:0">TROUBLE (COPS)</button>
       </div>
+      <div id="troubleDiffRow" style="display:none;margin:0 0 8px;grid-template-columns:1fr 1fr 1fr;gap:5px">
+        <button class="secBtn tdiff" data-diff="easy" style="margin-top:0;padding:6px;font-size:11px">EASY</button>
+        <button class="secBtn tdiff" data-diff="mid" style="margin-top:0;padding:6px;font-size:11px;border-color:#fbbf24;color:#fbbf24">MID</button>
+        <button class="secBtn tdiff" data-diff="hard" style="margin-top:0;padding:6px;font-size:11px">HARD</button>
+      </div>
       <div style="margin:8px 0 10px;padding:10px 12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:6px;display:flex;justify-content:space-between;align-items:center">
         <div>
           <div style="font-size:10px;letter-spacing:1.5px;opacity:0.55;text-transform:uppercase;font-weight:700">Selected Vehicle</div>
@@ -2358,7 +2363,12 @@ const _X = new THREE.Vector3(), _Y = new THREE.Vector3(), _Z = new THREE.Vector3
 // =====================================================================================
 // TROUBLE MODE (3 COP CARS: SEDAN, SUV, TRUCK + SIREN + 2-HIT GAME OVER + MP SUPPORT)
 // =====================================================================================
-let gameMode = 'free'; // 'free' | 'trouble'
+let gameMode = 'free', troubleDiff = 'mid'; // 'easy' | 'mid' | 'hard'
+const TROUBLE_DIFFS = {
+  easy: { spMul: 0.80, maxSp: 46, turn: 0.72, cool: 7.5 },
+  mid:  { spMul: 0.94, maxSp: 54, turn: 0.92, cool: 6.0 },
+  hard: { spMul: 1.12, maxSp: 65, turn: 1.22, cool: 6.0 },
+};
 let copHits = 0, busted = false, allBustedTimer = 0;
 let troubleCountdown = 0, troubleWarmup = 0, survivalTime = 0, wantedStars = 0, reinforceTimer = 0;
 const cops = [], copsGroup = new THREE.Group();
@@ -2437,11 +2447,20 @@ function resetCops() {
     c.mesh.rotation.set(0, c.h, 0, 'YXZ');
   }
 }
+function setTroubleDiff(diff) {
+  troubleDiff = TROUBLE_DIFFS[diff] ? diff : 'mid';
+  document.querySelectorAll('.tdiff').forEach((b) => {
+    const on = b.dataset.diff === troubleDiff;
+    b.style.borderColor = on ? '#fbbf24' : 'rgba(255,255,255,0.16)';
+    b.style.color = on ? '#fbbf24' : '#fff';
+  });
+}
 function setGameMode(mode) {
   gameMode = mode === 'trouble' ? 'trouble' : 'free';
   $('btnModeFree').style.borderColor = gameMode === 'free' ? '#5dffb0' : 'rgba(255,255,255,0.2)';
   $('btnModeFree').style.color = gameMode === 'free' ? '#5dffb0' : '#fff';
   $('btnModeTrouble').classList.toggle('off', gameMode !== 'trouble');
+  $('troubleDiffRow').style.display = gameMode === 'trouble' ? 'grid' : 'none';
   $('troubleHud').style.display = gameMode === 'trouble' ? 'block' : 'none';
   copsGroup.visible = gameMode === 'trouble' && started;
 }
@@ -2533,15 +2552,16 @@ function updateCops(dt) {
       const d = (tg.x - c.x) ** 2 + (tg.z - c.z) ** 2;
       if (d < bestD) { bestD = d; tgt = tg; }
     }
+    const TD = TROUBLE_DIFFS[troubleDiff] || TROUBLE_DIFFS.mid;
     const dist = Math.sqrt(bestD);
     const desiredH = Math.atan2(tgt.x - c.x, tgt.z - c.z);
     let dh = desiredH - c.h;
     while (dh > Math.PI) dh -= Math.PI * 2;
     while (dh < -Math.PI) dh += Math.PI * 2;
-    c.h += clamp(dh, -1.55 * dt, 1.55 * dt);
-    const baseSp = c.type === 'sedan' ? 38 : (c.type === 'suv' ? 35 : 32);
-    const targetSp = clamp(baseSp + (dist - 55) * 0.14 + wantedStars * 2.2, 24, 58);
-    c.speed = lerp(c.speed, targetSp, 1 - Math.exp(-dt * 2.2));
+    c.h += clamp(dh, -TD.turn * dt, TD.turn * dt);
+    const baseSp = (c.type === 'sedan' ? 36 : (c.type === 'suv' ? 33 : 30)) * TD.spMul;
+    const targetSp = clamp(baseSp + (dist - 55) * 0.12 + wantedStars * 2.0, 22, TD.maxSp);
+    c.speed = lerp(c.speed, targetSp, 1 - Math.exp(-dt * 1.6));
     c.x += Math.sin(c.h) * c.speed * dt;
     c.z += Math.cos(c.h) * c.speed * dt;
     c.y = groundHeight(c.x, c.z);
@@ -2575,7 +2595,7 @@ function updateCops(dt) {
           c.speed *= 0.45;
           shake = Math.max(shake, 0.45);
           if (c.hitCool <= 0) {
-            c.hitCool = 6.0;
+            c.hitCool = (TROUBLE_DIFFS[troubleDiff] || TROUBLE_DIFFS.mid).cool;
             copHits++;
             $('troubleHits').textContent = String(copHits);
             shake = 0.9;
@@ -3917,6 +3937,7 @@ function applyNeon(idx) {
 
 $('btnModeFree').addEventListener('click', () => setGameMode('free'));
 $('btnModeTrouble').addEventListener('click', () => setGameMode('trouble'));
+document.querySelectorAll('.tdiff').forEach((b) => b.addEventListener('click', () => setTroubleDiff(b.dataset.diff)));
 $('btnOpenAuth').addEventListener('click', () => { setAuthMsg(''); $('authModal').classList.add('open'); if (currentUser) $('authUser').value = currentUser; });
 $('btnAuthClose').addEventListener('click', () => $('authModal').classList.remove('open'));
 $('btnAuthLogin').addEventListener('click', authLogin);
