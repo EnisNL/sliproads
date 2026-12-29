@@ -942,7 +942,9 @@ function buildRoadMesh() {
     skGeo.setIndex(skIdx);
     skGeo.computeVertexNormals();
     skGeo.computeBoundingSphere();
-    scene.add(new THREE.Mesh(skGeo, skirtMat));
+    const skMesh = new THREE.Mesh(skGeo, skirtMat);
+    skMesh.matrixAutoUpdate = false; skMesh.updateMatrix();
+    scene.add(skMesh);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -1001,6 +1003,7 @@ function buildRoadMesh() {
     railGeo.computeBoundingSphere();
     const railMesh = new THREE.Mesh(railGeo, railMat);
     railMesh.receiveShadow = true;
+    railMesh.matrixAutoUpdate = false; railMesh.updateMatrix();
     scene.add(railMesh);
   }
 
@@ -1229,6 +1232,7 @@ function buildTrees() {
     for (let k = 0; k < b.length; k++) im.setMatrixAt(k, b[k]);
     im.computeBoundingSphere();
     im.castShadow = false; im.receiveShadow = false;
+    im.matrixAutoUpdate = false; im.updateMatrix();
     treesGroup.add(im);
   }
 }
@@ -2856,7 +2860,7 @@ function renderFrame(dt, time) {
   cu.uCarDepth.value = ((f + n) / (f - n) + (2 * f * n) / ((f - n) * -clearD)) * 0.5 + 0.5;
   pass(compBlurMat, rtA);
 
-  if (CFG.bloom) {
+  if (CFG.bloom && CFG.bloomAmt > 0.01) {
     bloomBrightMat.uniforms.tColor.value = rtA.texture;
     pass(bloomBrightMat, bloomRT1);
     bloomBlurMat.uniforms.tColor.value = bloomRT1.texture;
@@ -2964,21 +2968,30 @@ function updateLamps() {
 // MINIMAP (2D canvas, low overhead)
 // =====================================================================================
 const mapCtx = $('minimap').getContext('2d');
+let roadPath2D = null;
 function drawMinimap() {
   const ctx = mapCtx, W = 196, H = 196, sc = 0.082;
+  if (!roadPath2D && M > 0) {
+    roadPath2D = new Path2D();
+    for (let i = 0; i < M; i += 8) {
+      const x = RX[i] * sc, y = RZ[i] * sc;
+      if (i === 0) roadPath2D.moveTo(x, y); else roadPath2D.lineTo(x, y);
+    }
+    roadPath2D.closePath();
+  }
   ctx.clearRect(0, 0, W, H);
   ctx.save();
   ctx.translate(W / 2, H / 2);
   ctx.rotate(car.heading - Math.PI);
-  // Road loop
-  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-  ctx.lineWidth = 4.5;
-  ctx.beginPath();
-  for (let i = 0; i < M; i += 8) {
-    const x = (RX[i] - car.x) * sc, y = (RZ[i] - car.z) * sc;
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  // Cached road loop
+  if (roadPath2D) {
+    ctx.save();
+    ctx.translate(-car.x * sc, -car.z * sc);
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 4.5;
+    ctx.stroke(roadPath2D);
+    ctx.restore();
   }
-  ctx.closePath(); ctx.stroke();
   // Traffic dots
   ctx.fillStyle = '#fbbf24';
   for (let k = 0; k < trafficCount; k++) {
@@ -3771,7 +3784,7 @@ function loopStep() {
     if (started) interactTraffic(dt);
     updateCamera(dt);
     updateSpray(dt);
-    updateLamps();
+    if ((frameIdx & 3) === 0) updateLamps();
   }
   updateRemotes(dt, rawDt);
 
