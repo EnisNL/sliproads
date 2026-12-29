@@ -844,12 +844,12 @@ function buildRoad() {
   let ry = new Float32Array(M);
   for (let i = 0; i < M; i++) {
     const t = (i / M) * Math.PI * 2;
-    const climb = 140 * Math.pow(Math.max(0, Math.sin(t)), 1.55) + 105 * Math.pow(Math.max(0, Math.sin(t * 2 + 1.1)), 1.5);
+    const climb = 340 * Math.pow(Math.max(0, Math.sin(t)), 1.45) + 250 * Math.pow(Math.max(0, Math.sin(t * 2 + 1.1)), 1.4);
     ry[i] = mountain(RX[i], RZ[i]) + climb;
   }
   for (let p = 0; p < 2; p++) ry = blur(ry, 22);
   for (let i = 0; i < M; i++) ry[i] = ry[i] * 0.94 + 26;
-  const maxD = 0.155 * SP;
+  const maxD = 0.19 * SP;
   for (let p = 0; p < 6; p++) {
     for (let i = 0; i < M; i++) { const j = (i + 1) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
     for (let i = M - 1; i >= 0; i--) { const j = (i - 1 + M) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
@@ -2207,7 +2207,7 @@ function emitSkid(x, y, z, heading, pitch, roll, lenScale) {
 // =====================================================================================
 // GAME STATE, TRAFFIC, PHYSICS
 // =====================================================================================
-const car = { x: 0, y: 0, z: 0, heading: 0, vx: 0, vz: 0, vF: 0, vR: 0, steer: 0, yawRate: 0, roll: 0, pitch: 0, onRoad: true, rpm: 900, gear: 'N', throttle: 0, boost: 0, flameT: 0, prevThr: 0 };
+const car = { x: 0, y: 0, z: 0, vy: 0, air: false, heading: 0, vx: 0, vz: 0, vF: 0, vR: 0, steer: 0, yawRate: 0, roll: 0, pitch: 0, onRoad: true, rpm: 900, gear: 'N', throttle: 0, boost: 0, flameT: 0, prevThr: 0 };
 let carIdx = 0;
 let carMesh = makeCar(CAR_SPECS[0].paint, true, CAR_SPECS[0]);
 scene.add(carMesh);
@@ -2226,7 +2226,8 @@ function placeOnRoad(i) {
   i = ((i % M) + M) % M;
   car.x = RX[i] + NX[i] * ROAD_W / 4; car.z = RZ[i] + NZ[i] * ROAD_W / 4;
   car.heading = Math.atan2(TX[i], TZ[i]);
-  car.vx = car.vz = car.vF = car.vR = car.yawRate = car.roll = car.pitch = 0;
+  car.vx = car.vz = car.vy = car.vF = car.vR = car.yawRate = car.roll = car.pitch = 0;
+  car.air = false;
   car.y = groundHeight(car.x, car.z);
   camDirX = Math.sin(car.heading); camDirZ = Math.cos(car.heading); camY = car.y + 2.55;
   camPos.set(car.x - camDirX * 5.6, camY, car.z - camDirZ * 5.6);
@@ -2713,16 +2714,33 @@ function updatePlayer(dt) {
   car.vF = vF; car.vR = vR;
 
   const gh = groundHeight(car.x, car.z);
-  car.onRoad = gOnRoad;
-  car.y = gh > car.y ? lerp(car.y, gh, 1 - Math.exp(-dt * 30)) : lerp(car.y, gh, 1 - Math.exp(-dt * 12));
+  const prevAir = car.air;
+  car.vy -= 22.0 * dt;
+  car.y += car.vy * dt;
+  let landImpact = 0;
+  if (car.y <= gh) {
+    if (prevAir && car.vy < -3.2) {
+      landImpact = clamp(-car.vy / 22, 0.08, 0.55);
+      shake = Math.max(shake, landImpact);
+    }
+    car.y = gh;
+    const slopeVy = clamp((hf - hbk) / 3, -0.65, 0.65) * vF;
+    car.vy = Math.max(0, slopeVy);
+    car.air = false;
+    car.onRoad = gOnRoad;
+  } else {
+    car.air = car.y > gh + 0.14;
+    car.onRoad = false;
+  }
 
   // Off-road dirt vibration & suspension shake
-  const dirtJitter = (!car.onRoad && sp > 2.5) ? clamp(sp / 36, 0.08, 0.42) : 0;
+  const dirtJitter = (!car.air && !car.onRoad && sp > 2.5) ? clamp(sp / 36, 0.08, 0.42) : 0;
   if (dirtJitter > 0) shake = Math.max(shake, dirtJitter * 0.72);
 
-  // Terrain orientation + subtle suspension body roll & squat/dive pitch
+  // Terrain orientation + subtle suspension body roll & squat/dive/air pitch
+  const airPitch = car.air ? clamp(-car.vy * 0.009, -0.14, 0.14) : (landImpact > 0 ? landImpact * 0.12 : 0);
   const targetRoll = clamp(-car.yawRate * sp * 0.0022 - vR * 0.004, -0.065, 0.065) + (dirtJitter > 0 ? Math.sin(simTime * 34) * 0.022 * dirtJitter : 0);
-  const targetPitch = clamp(longAcc * 0.0018, -0.045, 0.04) + (dirtJitter > 0 ? Math.cos(simTime * 29) * 0.018 * dirtJitter : 0);
+  const targetPitch = clamp(longAcc * 0.0018, -0.045, 0.04) + airPitch + (dirtJitter > 0 ? Math.cos(simTime * 29) * 0.018 * dirtJitter : 0);
   car.roll = lerp(car.roll, targetRoll, 1 - Math.exp(-dt * 8));
   car.pitch = lerp(car.pitch, targetPitch, 1 - Math.exp(-dt * 8));
 
