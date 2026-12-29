@@ -879,7 +879,17 @@ function buildRoad() {
     [-1600, 12200], [-4200, 11400], [-5200, 8200], [-5600, 4400],
     [-6000, 600], [-5600, -3200], [-4600, -6800], [-2400, -8800],
   ];
-  const ctrl = wp.map(([x, z]) => new THREE.Vector3(x, 0, z));
+  const baseCurve = new THREE.CatmullRomCurve3(wp.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
+  const NC = 68, ctrl = [];
+  for (let k = 0; k < NC; k++) {
+    const t = k / NC;
+    const pt = baseCurve.getPointAt(t);
+    const tan = baseCurve.getTangentAt(t);
+    const nx = -tan.z, nz = tan.x;
+    const bridgeMask = Math.abs(t - 0.43) < 0.06 ? 0.15 : 1.0;
+    const wiggle = (Math.sin(k * 1.25) * 440 + Math.cos(k * 2.1) * 240 + noise2(k * 0.65, 3.1) * 460) * bridgeMask;
+    ctrl.push(new THREE.Vector3(pt.x + nx * wiggle, 0, pt.z + nz * wiggle));
+  }
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
   const len = curve.getLength();
   M = Math.round(len / 4.0); SP = len / M;
@@ -940,7 +950,16 @@ function buildRoad() {
   ];
   for (const sp of splits) {
     const p0 = new THREE.Vector3(RX[sp.i0], 0, RZ[sp.i0]), p1 = new THREE.Vector3(RX[sp.i1], 0, RZ[sp.i1]);
-    const bCtrl = [p0, ...sp.mid.map(([x, z]) => new THREE.Vector3(x, 0, z)), p1];
+    const rawCurve = new THREE.CatmullRomCurve3([p0, ...sp.mid.map(([x, z]) => new THREE.Vector3(x, 0, z)), p1], false, 'centripetal');
+    const bCtrl = [];
+    for (let k = 0; k <= 14; k++) {
+      const f = k / 14;
+      const pt = rawCurve.getPointAt(f);
+      const tan = rawCurve.getTangentAt(f);
+      const env = Math.sin(f * Math.PI);
+      const sway = env * (Math.sin(f * Math.PI * 5) * 320 + Math.sin(f * Math.PI * 9) * 150);
+      bCtrl.push(new THREE.Vector3(pt.x - tan.z * sway, 0, pt.z + tan.x * sway));
+    }
     const bCurve = new THREE.CatmullRomCurve3(bCtrl, false, 'centripetal');
     const bLen = bCurve.getLength(), bM = Math.max(60, Math.round(bLen / 4.0)), bSP = bLen / (bM - 1);
     const bPts = bCurve.getSpacedPoints(bM - 1);
