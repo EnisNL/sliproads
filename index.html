@@ -280,6 +280,10 @@
 <div id="pauseModal">
   <h2>PAUSED</h2>
   <div class="pauseCard">
+    <div style="margin-bottom:10px;border:1px solid rgba(255,255,255,0.14);border-radius:6px;overflow:hidden;background:rgba(7,10,16,0.75)">
+      <div style="font-size:10px;letter-spacing:1.4px;opacity:0.65;padding:4px 8px;border-bottom:1px solid rgba(255,255,255,0.08);text-transform:uppercase;font-weight:700">Full Map</div>
+      <canvas id="pauseMap" width="340" height="170" style="width:100%;height:auto;display:block"></canvas>
+    </div>
     <div class="mGrid">
       <div class="mSec"><label>Car</label><select class="mSel" id="pauseCar"></select></div>
       <div class="mSec">
@@ -789,10 +793,10 @@ function groundHeight(x, z) {
 // ROAD, RIVERS, BRIDGES, GUARDRAILS, STREETLAMPS
 // =====================================================================================
 function buildRoad() {
-  const ctrl = [], NC = 30;
+  const ctrl = [], NC = 34;
   for (let k = 0; k < NC; k++) {
     const a = k / NC * Math.PI * 2;
-    const r = 1250 + 380 * noise2(Math.cos(a) * 1.2 + 7, Math.sin(a) * 1.2 + 3) + 160 * noise2(Math.cos(a) * 3.5 - 2, Math.sin(a) * 3.5 + 9);
+    const r = 1260 + 320 * Math.sin(a * 3.0) + 190 * Math.cos(a * 5.0) + 340 * noise2(Math.cos(a) * 1.3 + 7, Math.sin(a) * 1.3 + 3) + 160 * noise2(Math.cos(a) * 3.5 - 2, Math.sin(a) * 3.5 + 9);
     ctrl.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
   }
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
@@ -814,10 +818,14 @@ function buildRoad() {
     return o;
   };
   let ry = new Float32Array(M);
-  for (let i = 0; i < M; i++) ry[i] = mountain(RX[i], RZ[i]);
-  for (let p = 0; p < 2; p++) ry = blur(ry, 32);
-  for (let i = 0; i < M; i++) ry[i] = ry[i] * 0.92 + 28;
-  const maxD = 0.11 * SP;
+  for (let i = 0; i < M; i++) {
+    const t = (i / M) * Math.PI * 2;
+    const climb = 115 * Math.pow(Math.max(0, Math.sin(t)), 1.55) + 85 * Math.pow(Math.max(0, Math.sin(t * 2 + 1.1)), 1.5);
+    ry[i] = mountain(RX[i], RZ[i]) + climb;
+  }
+  for (let p = 0; p < 2; p++) ry = blur(ry, 18);
+  for (let i = 0; i < M; i++) ry[i] = ry[i] * 0.94 + 26;
+  const maxD = 0.155 * SP;
   for (let p = 0; p < 6; p++) {
     for (let i = 0; i < M; i++) { const j = (i + 1) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
     for (let i = M - 1; i >= 0; i--) { const j = (i - 1 + M) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
@@ -928,7 +936,7 @@ function buildRoadMesh() {
     scene.add(rm);
   }
 
-  // Continuous galvanized steel highway guardrails (chunked & frustum-culled)
+  // Continuous galvanized steel highway guardrails with open dirt pull-off gaps (chunked & frustum-culled)
   const railMat = new THREE.MeshStandardMaterial({
     color: 0x9aa3ad, metalness: 0.85, roughness: 0.35, side: THREE.DoubleSide,
   });
@@ -938,25 +946,35 @@ function buildRoadMesh() {
     const railPos = [], railIdx = [];
     let rOff = 0;
     for (const s of [-1, 1]) {
-      const base = rOff;
-      let count = 0;
+      let runStart = -1, runCount = 0;
       for (let k = k0; k <= k1; k += 2) {
-        const i = k % M, off = (ROAD_W / 2 + 0.85) * s;
+        const i = k % M;
+        if (!hasRail(i, s)) {
+          if (runCount > 1) {
+            for (let j = 0; j < runCount - 1; j++) {
+              const a = runStart + j * 2;
+              if (s > 0) railIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+              else railIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+            }
+          }
+          runStart = -1; runCount = 0;
+          continue;
+        }
+        if (runStart < 0) { runStart = rOff; runCount = 0; }
+        const off = (ROAD_W / 2 + 0.85) * s;
         const x = RX[i] + NX[i] * off, z = RZ[i] + NZ[i] * off, y = RY[i];
         railPos.push(x, y + 0.48, z, x, y + 0.86, z);
-        rOff += 2; count++;
+        rOff += 2; runCount++;
       }
-      if (k1 % 2 !== k0 % 2) {
-        const i = k1 % M, off = (ROAD_W / 2 + 0.85) * s;
-        railPos.push(RX[i] + NX[i] * off, RY[i] + 0.48, RZ[i] + NZ[i] * off, RX[i] + NX[i] * off, RY[i] + 0.86, RZ[i] + NZ[i] * off);
-        rOff += 2; count++;
-      }
-      for (let j = 0; j < count - 1; j++) {
-        const a = base + j * 2;
-        if (s > 0) railIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
-        else railIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      if (runCount > 1) {
+        for (let j = 0; j < runCount - 1; j++) {
+          const a = runStart + j * 2;
+          if (s > 0) railIdx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+          else railIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
       }
     }
+    if (!railIdx.length) continue;
     const railGeo = new THREE.BufferGeometry();
     railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPos, 3));
     railGeo.setIndex(railIdx);
@@ -1144,6 +1162,12 @@ function colorize(g, hex) {
 }
 const treesGroup = new THREE.Group();
 scene.add(treesGroup);
+function hasRail(i, s) {
+  return Math.sin(i * 0.022 + s * 0.8) > -0.38;
+}
+
+const TREE_GRID_N = 64;
+const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
 function buildTrees() {
   const parts = [colorize(new THREE.CylinderGeometry(0.2, 0.32, 1.8, 5).translate(0, 0.9, 0), 0x4a3426)];
   for (const [r, h, y] of [[2.5, 3.6, 1.4], [1.8, 3.2, 3.2], [1.0, 2.8, 4.9]]) {
@@ -1175,6 +1199,9 @@ function buildTrees() {
     const cx = clamp(Math.floor((x + HALF) / CSZ), 0, CHUNKS - 1);
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
     buckets[cz * CHUNKS + cx].push(m4.clone());
+    const gx = clamp(Math.floor((x + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
+    const gz = clamp(Math.floor((z + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
+    TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 0.42 * s });
     placed++;
   }
   for (const b of buckets) {
@@ -2271,15 +2298,74 @@ function updatePlayer(dt) {
 
   car.x = clamp(car.x + car.vx * dt, -HALF + 60, HALF - 60);
   car.z = clamp(car.z + car.vz * dt, -HALF + 60, HALF - 60);
+
+  // Guardrail (siderail) real hitbox
+  const nrRail = nearestRoad(car.x, car.z, 2);
+  if (nrRail && nrRail.d < ROAD_W / 2 + 1.45) {
+    const ri = nrRail.i;
+    const lat = (car.x - RX[ri]) * NX[ri] + (car.z - RZ[ri]) * NZ[ri];
+    const side = lat >= 0 ? 1 : -1;
+    const limit = ROAD_W / 2 - 0.15;
+    if (hasRail(ri, side) && Math.abs(lat) > limit && Math.abs(lat) < ROAD_W / 2 + 1.45) {
+      const push = (Math.abs(lat) - limit) * side;
+      car.x -= NX[ri] * push;
+      car.z -= NZ[ri] * push;
+      const vN = car.vx * NX[ri] + car.vz * NZ[ri];
+      if (vN * side > 0) {
+        car.vx -= NX[ri] * vN * 1.35;
+        car.vz -= NZ[ri] * vN * 1.35;
+        car.vx *= 0.90; car.vz *= 0.90;
+        shake = Math.max(shake, clamp(sp / 30, 0.16, 0.55));
+      }
+    }
+  }
+
+  // Tree trunk real hitbox (spatial grid lookup)
+  const tCell = SIZE / TREE_GRID_N;
+  const cgx = clamp(Math.floor((car.x + HALF) / tCell), 0, TREE_GRID_N - 1);
+  const cgz = clamp(Math.floor((car.z + HALF) / tCell), 0, TREE_GRID_N - 1);
+  for (let oz = -1; oz <= 1; oz++) {
+    const gz = cgz + oz; if (gz < 0 || gz >= TREE_GRID_N) continue;
+    for (let ox = -1; ox <= 1; ox++) {
+      const gx = cgx + ox; if (gx < 0 || gx >= TREE_GRID_N) continue;
+      const list = TREE_GRID[gz * TREE_GRID_N + gx];
+      for (let ti = 0; ti < list.length; ti++) {
+        const tr = list[ti];
+        const dx = car.x - tr.x, dz = car.z - tr.z;
+        const minD = 1.25 + tr.r;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < minD * minD && d2 > 1e-6) {
+          const d = Math.sqrt(d2), nx = dx / d, nz = dz / d;
+          car.x = tr.x + nx * minD;
+          car.z = tr.z + nz * minD;
+          const vn = car.vx * nx + car.vz * nz;
+          if (vn < 0) {
+            car.vx -= nx * vn * 1.45;
+            car.vz -= nz * vn * 1.45;
+            car.vx *= 0.55; car.vz *= 0.55;
+            shake = Math.min(1, sp / 18);
+            if (score >= 10) { recordTopScore(score); if (score > bestScore) bestScore = Math.floor(score); saveProfile(); }
+            if (sp > 8 || score > 0) popup('TREE HIT!', '#ff5050');
+            score = 0; combo = 1; comboTimer = 0;
+          }
+        }
+      }
+    }
+  }
+
   car.vF = vF; car.vR = vR;
 
   const gh = groundHeight(car.x, car.z);
   car.onRoad = gOnRoad;
   car.y = gh > car.y ? lerp(car.y, gh, 1 - Math.exp(-dt * 30)) : lerp(car.y, gh, 1 - Math.exp(-dt * 12));
 
+  // Off-road dirt vibration & suspension shake
+  const dirtJitter = (!car.onRoad && sp > 2.5) ? clamp(sp / 36, 0.08, 0.42) : 0;
+  if (dirtJitter > 0) shake = Math.max(shake, dirtJitter * 0.72);
+
   // Terrain orientation + subtle suspension body roll & squat/dive pitch
-  const targetRoll = clamp(-car.yawRate * sp * 0.0022 - vR * 0.004, -0.065, 0.065);
-  const targetPitch = clamp(longAcc * 0.0018, -0.045, 0.04);
+  const targetRoll = clamp(-car.yawRate * sp * 0.0022 - vR * 0.004, -0.065, 0.065) + (dirtJitter > 0 ? Math.sin(simTime * 34) * 0.022 * dirtJitter : 0);
+  const targetPitch = clamp(longAcc * 0.0018, -0.045, 0.04) + (dirtJitter > 0 ? Math.cos(simTime * 29) * 0.018 * dirtJitter : 0);
   car.roll = lerp(car.roll, targetRoll, 1 - Math.exp(-dt * 8));
   car.pitch = lerp(car.pitch, targetPitch, 1 - Math.exp(-dt * 8));
 
@@ -2293,7 +2379,7 @@ function updatePlayer(dt) {
   _susp.setFromEuler(_eu);
   _q.multiply(_susp);
   carMesh.quaternion.slerp(_q, 1 - Math.exp(-dt * 14));
-  carMesh.position.set(car.x, car.y, car.z);
+  carMesh.position.set(car.x, car.y + (dirtJitter > 0 ? Math.abs(Math.sin(simTime * 42)) * 0.055 * dirtJitter : 0), car.z);
 
   const ud = carMesh.userData;
   for (const w of ud.wheels) w.rotation.x += vF * dt / 0.36;
@@ -3292,11 +3378,47 @@ for (const boxId of ['menuSwatches', 'pauseSwatches']) {
   });
 }
 
+const pauseMapCtx = $('pauseMap').getContext('2d');
+function drawPauseMap() {
+  const ctx = pauseMapCtx, W = 340, H = 170;
+  ctx.clearRect(0, 0, W, H);
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < M; i += 8) {
+    if (RX[i] < minX) minX = RX[i]; if (RX[i] > maxX) maxX = RX[i];
+    if (RZ[i] < minZ) minZ = RZ[i]; if (RZ[i] > maxZ) maxZ = RZ[i];
+  }
+  const pad = 16, sc = Math.min((W - pad * 2) / Math.max(1, maxX - minX), (H - pad * 2) / Math.max(1, maxZ - minZ));
+  const ox = W * 0.5 - ((minX + maxX) * 0.5) * sc, oy = H * 0.5 - ((minZ + maxZ) * 0.5) * sc;
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  for (let i = 0; i < M; i += 6) {
+    const x = RX[i] * sc + ox, y = RZ[i] * sc + oy;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath(); ctx.stroke();
+  ctx.fillStyle = '#fbbf24';
+  for (let k = 0; k < trafficCount; k++) {
+    const t = traffic[k];
+    ctx.beginPath(); ctx.arc(t.x * sc + ox, t.z * sc + oy, 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = '#00f5ff';
+  for (const r of remotes.values()) {
+    ctx.beginPath(); ctx.arc(r.mesh.position.x * sc + ox, r.mesh.position.z * sc + oy, 3.4, 0, Math.PI * 2); ctx.fill();
+  }
+  const px = car.x * sc + ox, py = car.z * sc + oy;
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(-car.heading + Math.PI);
+  ctx.fillStyle = '#5dffb0';
+  ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(-4.5, 5); ctx.lineTo(4.5, 5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
 function setPaused(on) {
   if (!started) return;
   paused = on;
   $('pauseModal').classList.toggle('open', on);
-  if (on) { for (const k in keys) keys[k] = false; saveProfile(); }
+  if (on) { for (const k in keys) keys[k] = false; drawPauseMap(); saveProfile(); }
   else { lastNow = performance.now(); }
 }
 function goToMainMenu() {
