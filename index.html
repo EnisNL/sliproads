@@ -588,13 +588,22 @@ function erosionFbm(x, y) {
   return sum;
 }
 function mountain(x, z) {
-  // Domain warping for natural curved alpine ridges & glacial valleys
-  const wx = x + fbm(x * 0.00045 + 1.1, z * 0.00045 - 2.4, 2) * 260;
-  const wz = z + fbm(x * 0.00045 - 3.7, z * 0.00045 + 1.9, 2) * 260;
-  const r = ridged(wx * 0.00056 + 10, wz * 0.00056 - 4);
-  const region = fbm(wx * 0.00022 + 3, wz * 0.00022, 3) * 0.5 + 0.5;
-  const e = erosionFbm(wx * 0.00105 + 1.7, wz * 0.00105 - 2.3);
-  return (r * r * 980 + (e + 0.3) * 330) * (0.35 + region) + fbm(x * 0.004, z * 0.004, 3) * 14 - 80;
+  // GTA 6 Leonida Island silhouette (N-S elongated island + Northeast Lake + South Keys)
+  const nx = x / 6600, nz = z / 10200;
+  const warp = fbm(x * 0.00018 + 2.1, z * 0.00018 - 1.4, 3) * 0.24;
+  const dist = Math.hypot(nx * (1 + warp), nz * (1 - warp * 0.6));
+  const land = 1.0 - smooth((dist - 0.78) / 0.32);
+  // Northeast Leonard County inland lake
+  const lakeD = Math.hypot((x - 2400) / 1850, (z + 3600) / 1700);
+  const lakeCut = 1.0 - smooth((lakeD - 0.72) / 0.35);
+  // Southern Mariana Keys island chain
+  const keyD = Math.hypot((x + 1800) / 3600, (z - 11800) / 2100);
+  const keys = (1.0 - smooth((keyD - 0.55) / 0.4)) * (0.5 + 0.5 * fbm(x * 0.0008, z * 0.0008, 2));
+  // Rolling tropical hills (Lummox North & Kelly West) + flatter Vice-Dale SE metro
+  const hills = ridged(x * 0.00028 + 5, z * 0.00028 - 3) * 95 * (z < -2000 ? 1.15 : (x < -1500 ? 0.9 : 0.35));
+  const detail = fbm(x * 0.0012, z * 0.0012, 3) * 18;
+  const baseH = (land * 22 + keys * 16 + hills * land + detail * land) - lakeCut * 48;
+  return lerp(-55, baseH, Math.max(land, keys));
 }
 // Hydraulic droplet erosion
 function erodeGrid(H, N, drops) {
@@ -788,9 +797,9 @@ let HM;
 function roadWidthAt(i) {
   if (!M) return ROAD_W;
   const t = i / M;
-  // Almost half the outer loop (side of the map) is a wide 4-lane highway (24m); rest is 2-lane (13.5m)
-  if (t >= 0.05 && t <= 0.48) {
-    const edge = Math.min((t - 0.05) / 0.025, (0.48 - t) / 0.025, 1.0);
+  // East-Coast Vice-Dale / Leonard 4-lane expressway (24m); 2-lane (13.5m) elsewhere
+  if (t >= 0.14 && t <= 0.42) {
+    const edge = Math.min((t - 0.14) / 0.025, (0.42 - t) / 0.025, 1.0);
     return ROAD_W + 10.5 * smooth(edge);
   }
   return ROAD_W;
@@ -863,15 +872,17 @@ function groundHeight(x, z) {
 // ROAD, RIVERS, BRIDGES, GUARDRAILS, STREETLAMPS
 // =====================================================================================
 function buildRoad() {
-  const ctrl = [], NC = 72;
-  for (let k = 0; k < NC; k++) {
-    const a = k / NC * Math.PI * 2;
-    const r = 8400 + 2100 * Math.sin(a * 4.0) + 1400 * Math.cos(a * 7.0) + 1800 * noise2(Math.cos(a) * 1.6 + 7, Math.sin(a) * 1.6 + 3) + 950 * noise2(Math.cos(a) * 4.4 - 2, Math.sin(a) * 4.4 + 9);
-    ctrl.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
-  }
+  // GTA 6 Leonida outer coastal & keys highway loop
+  const wp = [
+    [0, -9200], [3200, -8400], [5100, -5600], [5700, -1800],
+    [5900, 1800], [5200, 5400], [3400, 8200], [1200, 10800],
+    [-1600, 12200], [-4200, 11400], [-5200, 8200], [-5600, 4400],
+    [-6000, 600], [-5600, -3200], [-4600, -6800], [-2400, -8800],
+  ];
+  const ctrl = wp.map(([x, z]) => new THREE.Vector3(x, 0, z));
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
   const len = curve.getLength();
-  M = Math.round(len / 3.0); SP = len / M;
+  M = Math.round(len / 4.0); SP = len / M;
   const pts = curve.getSpacedPoints(M);
   RX = new Float32Array(M); RZ = new Float32Array(M);
   TX = new Float32Array(M); TZ = new Float32Array(M); NX = new Float32Array(M); NZ = new Float32Array(M);
@@ -887,27 +898,26 @@ function buildRoad() {
     for (let i = 0; i < n; i++) { o[i] = s / (2 * rad + 1); s += a[(i + rad + 1) % n] - a[(i - rad + n) % n]; }
     return o;
   };
+  WATER = 0;
   let ry = new Float32Array(M);
   for (let i = 0; i < M; i++) {
-    const t = (i / M) * Math.PI * 2;
-    const climb = 110 * Math.pow(Math.max(0, Math.sin(t)), 1.4) + 75 * Math.pow(Math.max(0, Math.sin(t * 2 + 1.1)), 1.4);
-    ry[i] = mountain(RX[i], RZ[i]) * 0.65 + climb + 32;
+    const mh = mountain(RX[i], RZ[i]);
+    ry[i] = Math.max(mh * 0.65 + 6, WATER + 5.5);
   }
-  for (let p = 0; p < 2; p++) ry = blur(ry, 36);
-  const maxD = 0.085 * SP;
+  for (let p = 0; p < 2; p++) ry = blur(ry, 28);
+  const maxD = 0.065 * SP;
   for (let p = 0; p < 6; p++) {
     for (let i = 0; i < M; i++) { const j = (i + 1) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
     for (let i = M - 1; i >= 0; i--) { const j = (i - 1 + M) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
   }
   RY = blur(blur(ry, 8), 8);
-  let mn = Infinity, avg = 0;
-  for (let i = 0; i < M; i++) { mn = Math.min(mn, RY[i]); avg += RY[i] / M; }
-  WATER = mn - 7;
+  let avg = 0;
+  for (let i = 0; i < M; i++) avg += RY[i] / M;
   FOG_BASE = avg;
 
-  // Elevate a scenic Alpine Bridge span above the river valley
-  BRIDGE_I = Math.floor(M * 0.13);
-  const deckBase = Math.max(RY[BRIDGE_I], WATER + 18);
+  // South Keys Ocean Suspension Bridge
+  BRIDGE_I = Math.floor(M * 0.43);
+  const deckBase = WATER + 18;
   for (let k = -BRIDGE_HALF - 32; k <= BRIDGE_HALF + 32; k++) {
     const idx = ((BRIDGE_I + k) % M + M) % M;
     const ak = Math.abs(k);
@@ -921,24 +931,16 @@ function buildRoad() {
   }
   ROAD_IDX = makeIndex(RX, RZ);
 
-  // Build 2 clean cross-interior 2-lane Y-fork roads meeting at the central Christmas Village (0, 0) + 2 small village streets
+  // 3 Clean Cross-Leonida 2-lane highways (North-South Spine, East-West Kelly-Vice, Mariana-Vice)
   BRANCHES = [];
-  const splits = [[0.06, 0.56], [0.31, 0.81]];
-  for (let sIdx = 0; sIdx < splits.length; sIdx++) {
-    const i0 = Math.floor(splits[sIdx][0] * M), i1 = Math.floor(splits[sIdx][1] * M);
-    const p0 = new THREE.Vector3(RX[i0], 0, RZ[i0]);
-    const p1 = new THREE.Vector3(RX[i1], 0, RZ[i1]);
-    const in0 = new THREE.Vector3(-p0.x, 0, -p0.z).normalize();
-    const in1 = new THREE.Vector3(-p1.x, 0, -p1.z).normalize();
-    const bCtrl = [
-      p0,
-      p0.clone().addScaledVector(new THREE.Vector3(TX[i0], 0, TZ[i0]), 85).addScaledVector(in0, 75),
-      p0.clone().multiplyScalar(0.55).add(new THREE.Vector3(sIdx === 0 ? 480 : -480, 0, sIdx === 0 ? -420 : 420)),
-      new THREE.Vector3(0, 0, 0),
-      p1.clone().multiplyScalar(0.55).add(new THREE.Vector3(sIdx === 0 ? -480 : 480, 0, sIdx === 0 ? 420 : -420)),
-      p1.clone().addScaledVector(new THREE.Vector3(-TX[i1], 0, -TZ[i1]), 85).addScaledVector(in1, 75),
-      p1,
-    ];
+  const splits = [
+    { i0: Math.floor(0.01 * M), i1: Math.floor(0.32 * M), mid: [[400, -4500], [800, -500], [2800, 3400]] },
+    { i0: Math.floor(0.76 * M), i1: Math.floor(0.26 * M), mid: [[-2600, -1400], [200, -200], [3200, 1200]] },
+    { i0: Math.floor(0.64 * M), i1: Math.floor(0.36 * M), mid: [[-2200, 4800], [800, 4600], [3400, 5000]] },
+  ];
+  for (const sp of splits) {
+    const p0 = new THREE.Vector3(RX[sp.i0], 0, RZ[sp.i0]), p1 = new THREE.Vector3(RX[sp.i1], 0, RZ[sp.i1]);
+    const bCtrl = [p0, ...sp.mid.map(([x, z]) => new THREE.Vector3(x, 0, z)), p1];
     const bCurve = new THREE.CatmullRomCurve3(bCtrl, false, 'centripetal');
     const bLen = bCurve.getLength(), bM = Math.max(60, Math.round(bLen / 4.0)), bSP = bLen / (bM - 1);
     const bPts = bCurve.getSpacedPoints(bM - 1);
@@ -949,22 +951,22 @@ function buildRoad() {
       bRX[i] = bPts[i].x; bRZ[i] = bPts[i].z;
       const f = i / (bM - 1);
       const endBlend = smooth(Math.min(f * 8, (1 - f) * 8));
-      const endH = lerp(RY[i0], RY[i1], f);
-      const mH = mountain(bRX[i], bRZ[i]) * 0.65 + 42;
-      bRY[i] = lerp(endH, Math.max(mH, WATER + 6), endBlend);
+      const endH = lerp(RY[sp.i0], RY[sp.i1], f);
+      const mH = Math.max(mountain(bRX[i], bRZ[i]) * 0.65 + 6, WATER + 5.5);
+      bRY[i] = lerp(endH, mH, endBlend);
     }
-    const bMaxD = 0.085 * bSP;
+    const bMaxD = 0.065 * bSP;
     for (let p = 0; p < 4; p++) {
       for (let i = 1; i < bM - 1; i++) bRY[i] = clamp(bRY[i], bRY[i - 1] - bMaxD, bRY[i - 1] + bMaxD);
       for (let i = bM - 2; i >= 1; i--) bRY[i] = clamp(bRY[i], bRY[i + 1] - bMaxD, bRY[i + 1] + bMaxD);
     }
-    bRY[0] = RY[i0]; bRY[bM - 1] = RY[i1];
+    bRY[0] = RY[sp.i0]; bRY[bM - 1] = RY[sp.i1];
     for (let i = 0; i < bM; i++) {
       const a = Math.min(bM - 1, i + 1), b = Math.max(0, i - 1);
       const tx = bRX[a] - bRX[b], tz = bRZ[a] - bRZ[b], l = Math.hypot(tx, tz) || 1;
       bTX[i] = tx / l; bTZ[i] = tz / l; bNX[i] = -bTZ[i]; bNZ[i] = bTX[i];
     }
-    BRANCHES.push({ RX: bRX, RY: bRY, RZ: bRZ, TX: bTX, TZ: bTZ, NX: bNX, NZ: bNZ, M: bM, SP: bSP, W: SPLIT_W, i0, i1, IDX: makeIndex(bRX, bRZ) });
+    BRANCHES.push({ RX: bRX, RY: bRY, RZ: bRZ, TX: bTX, TZ: bTZ, NX: bNX, NZ: bNZ, M: bM, SP: bSP, W: SPLIT_W, i0: sp.i0, i1: sp.i1, IDX: makeIndex(bRX, bRZ) });
   }
 }
 
@@ -1003,25 +1005,31 @@ function makeRoadTextures() {
     c.fillStyle = `rgba(${g},${g + 2},${g + 6},0.5)`; c.fillRect(x, y, 2, 2);
     const rr = 35 + Math.random() * 65 | 0; r.fillStyle = `rgb(${rr},${rr},${rr})`; r.fillRect(x, y, 2, 2);
   }
-  // Slushy snow shoulders
+  // Warm dirt/sand shoulders (Dirt) + dark matte tire-rubber tracks (Rubber) + mirror puddles (Metal Glow)
   const eg = c.createLinearGradient(0, 0, W, 0);
-  eg.addColorStop(0, 'rgba(235,240,248,0.95)'); eg.addColorStop(0.06, 'rgba(220,226,235,0.35)'); eg.addColorStop(0.13, 'rgba(220,226,235,0)');
-  eg.addColorStop(0.87, 'rgba(220,226,235,0)'); eg.addColorStop(0.94, 'rgba(220,226,235,0.35)'); eg.addColorStop(1, 'rgba(235,240,248,0.95)');
+  eg.addColorStop(0, 'rgba(130,112,86,0.95)'); eg.addColorStop(0.07, 'rgba(110,94,72,0.45)'); eg.addColorStop(0.14, 'rgba(110,94,72,0)');
+  eg.addColorStop(0.86, 'rgba(110,94,72,0)'); eg.addColorStop(0.93, 'rgba(110,94,72,0.45)'); eg.addColorStop(1, 'rgba(130,112,86,0.95)');
   c.fillStyle = eg; c.fillRect(0, 0, W, H);
-  // Very wet glossy tire tracks + reflective puddle streaks (visual only)
+  // Dirt rough edges
+  r.fillStyle = 'rgb(235,235,235)'; r.fillRect(0, 0, 18, H); r.fillRect(W - 18, 0, 18, H);
+  // Rubber tire tracks (dark matte-satin rubber)
   for (const x of [52, 84, 172, 204]) {
     const tg = c.createLinearGradient(x - 18, 0, x + 18, 0);
-    tg.addColorStop(0, 'rgba(8,10,14,0)'); tg.addColorStop(0.5, 'rgba(8,10,14,0.65)'); tg.addColorStop(1, 'rgba(8,10,14,0)');
+    tg.addColorStop(0, 'rgba(8,10,14,0)'); tg.addColorStop(0.5, 'rgba(12,14,18,0.72)'); tg.addColorStop(1, 'rgba(8,10,14,0)');
     c.fillStyle = tg; c.fillRect(x - 18, 0, 36, H);
     const rg = r.createLinearGradient(x - 18, 0, x + 18, 0);
-    rg.addColorStop(0, 'rgba(10,10,10,0)'); rg.addColorStop(0.5, 'rgba(10,10,10,0.96)'); rg.addColorStop(1, 'rgba(10,10,10,0)');
+    rg.addColorStop(0, 'rgba(130,130,130,0)'); rg.addColorStop(0.5, 'rgba(145,145,145,0.92)'); rg.addColorStop(1, 'rgba(130,130,130,0)');
     r.fillStyle = rg; r.fillRect(x - 18, 0, 36, H);
   }
-  for (let k = 0; k < 75; k++) {
-    const px = 26 + Math.random() * (W - 52), py = Math.random() * H, pr = 12 + Math.random() * 28;
+  // Mirror-smooth sky-reflecting puddles (roughness ~ 0.015)
+  for (let k = 0; k < 55; k++) {
+    const px = 30 + Math.random() * (W - 60), py = Math.random() * H, pr = 16 + Math.random() * 34;
     const pg = r.createRadialGradient(px, py, 0, px, py, pr);
-    pg.addColorStop(0, 'rgba(8,8,8,0.92)'); pg.addColorStop(1, 'rgba(8,8,8,0)');
+    pg.addColorStop(0, 'rgba(3,3,3,0.98)'); pg.addColorStop(0.7, 'rgba(6,6,6,0.90)'); pg.addColorStop(1, 'rgba(6,6,6,0)');
     r.fillStyle = pg; r.beginPath(); r.arc(px, py, pr, 0, Math.PI * 2); r.fill();
+    const cg = c.createRadialGradient(px, py, 0, px, py, pr);
+    cg.addColorStop(0, 'rgba(10,16,24,0.45)'); cg.addColorStop(1, 'rgba(10,16,24,0)');
+    c.fillStyle = cg; c.beginPath(); c.arc(px, py, pr, 0, Math.PI * 2); c.fill();
   }
   c.fillStyle = '#ebebe2';
   c.fillRect(14, 0, 5, H); c.fillRect(237, 0, 5, H);
@@ -1044,8 +1052,9 @@ const lamps = [];
 let lampHeadMat, chevronMat, roadMat = null;
 function buildRoadMesh() {
   const tex = makeRoadTextures();
-  roadMat = new THREE.MeshStandardMaterial({
-    map: tex.map, roughnessMap: tex.rough, roughness: 0.16, metalness: 0.24, envMapIntensity: 4.2,
+  roadMat = new THREE.MeshPhysicalMaterial({
+    map: tex.map, roughnessMap: tex.rough, roughness: 0.14, metalness: 0.34,
+    clearcoat: 0.88, clearcoatRoughness: 0.05, envMapIntensity: 5.0,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   envMats.push(roadMat);
@@ -1324,21 +1333,18 @@ function makeTerrainMaterial() {
         float nBig = tfbm(vWPos * 0.018);
         float nSm = (tDist < 220.0) ? tn3(vWPos * 0.38) : 0.5;
         float eroMask = clamp(vEro * 0.28, -0.38, 0.38);
-        float altSnow = smoothstep(uWater + 10.0, uWater + 140.0, vWPos.y) * 0.14;
-        float tSnow = smoothstep(0.56, 0.80, twn.y + (nBig - 0.5) * 0.36 + eroMask + altSnow);
-        float strata = fract(vWPos.y * 0.04 + nBig * 1.5);
-        vec3 rock = mix(vec3(0.09, 0.10, 0.12), vec3(0.30, 0.27, 0.24), strata) * (0.65 + 0.65 * nSm);
-        float valley = 1.0 - smoothstep(uWater + 4.0, uWater + 45.0, vWPos.y);
-        rock = mix(rock, vec3(0.11, 0.14, 0.11), valley * 0.45);
-        vec3 snowC = vec3(0.89, 0.93, 0.99) * (0.94 + 0.06 * nSm);
-        float shore = 1.0 - smoothstep(uWater + 0.3, uWater + 3.6, vWPos.y);
-        tSnow *= 1.0 - shore;
+        float shore = 1.0 - smoothstep(uWater + 0.3, uWater + 4.8, vWPos.y);
+        float grass = smoothstep(0.52, 0.78, twn.y + (nBig - 0.5) * 0.32 + eroMask);
+        vec3 rock = mix(vec3(0.24, 0.23, 0.21), vec3(0.38, 0.36, 0.33), fract(vWPos.y * 0.05 + nBig)) * (0.72 + 0.5 * nSm);
+        vec3 grassC = mix(vec3(0.14, 0.33, 0.11), vec3(0.25, 0.44, 0.15), nBig) * (0.86 + 0.18 * nSm);
+        vec3 sandC = vec3(0.84, 0.75, 0.54) * (0.9 + 0.12 * nSm);
         float ao = clamp(0.85 + vEro * 0.12 + (twn.y - 0.5) * 0.22, 0.65, 1.05);
-        vec3 tAlb = mix(rock, snowC, tSnow) * ao;
-        tAlb = mix(tAlb, vec3(0.05, 0.06, 0.07), shore * 0.85);
+        vec3 tAlb = mix(rock, grassC, grass * (1.0 - shore)) * ao;
+        tAlb = mix(tAlb, sandC, shore);
         diffuseColor.rgb = tAlb;
-        float tRough = mix(0.88, 0.58, tSnow);
-        tRough = mix(tRough, 0.14, shore);
+        float tRough = mix(0.88, 0.82, grass);
+        tRough = mix(tRough, 0.32, shore);
+        float tSnow = grass;
       `)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tRough;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -1452,11 +1458,11 @@ function hasRail(i, s) {
 const TREE_GRID_N = 120;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
 function buildTrees() {
-  const parts = [colorize(new THREE.CylinderGeometry(0.2, 0.32, 1.8, 5).translate(0, 0.9, 0), 0x4a3426)];
-  for (const [r, h, y] of [[2.5, 3.6, 1.4], [1.8, 3.2, 3.2], [1.0, 2.8, 4.9]]) {
-    parts.push(colorize(new THREE.ConeGeometry(r, h, 5).translate(0, y + h / 2, 0), 0x183022));
-    const sh = h * 0.5;
-    parts.push(colorize(new THREE.ConeGeometry(r * 0.55, sh, 5).translate(0, y + h - sh / 2 + 0.06, 0), 0xeef3fa));
+  const parts = [colorize(new THREE.CylinderGeometry(0.2, 0.34, 2.2, 5).translate(0, 1.1, 0), 0x5c4028)];
+  for (const [r, h, y] of [[2.6, 3.4, 1.8], [1.9, 3.0, 3.4], [1.1, 2.5, 4.9]]) {
+    parts.push(colorize(new THREE.ConeGeometry(r, h, 5).translate(0, y + h / 2, 0), 0x1e5226));
+    const sh = h * 0.45;
+    parts.push(colorize(new THREE.ConeGeometry(r * 0.6, sh, 5).translate(0, y + h - sh / 2 + 0.05, 0), 0x2d6a32));
   }
   const treeGeo = mergeGeometries(parts);
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, flatShading: true, envMapIntensity: 0.0 });
@@ -1512,7 +1518,7 @@ const waterMat = new THREE.ShaderMaterial({
     sunDir: { value: new THREE.Vector3(0.65, 0.14, 0.45).normalize() },
     sunCol: { value: new THREE.Color(1, 0.86, 0.65).multiplyScalar(3.5) },
     ambCol: { value: new THREE.Color(0.35, 0.45, 0.6) },
-    deepCol: { value: new THREE.Color(0.01, 0.045, 0.065) },
+    deepCol: { value: new THREE.Color(0.01, 0.11, 0.15) },
   },
   vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
   fragmentShader: /* glsl */`
