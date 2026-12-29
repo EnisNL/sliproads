@@ -2367,7 +2367,7 @@ function spawnCops() {
   for (let k = 0; k < types.length; k++) {
     const mesh = makeCopCar(types[k]);
     copsGroup.add(mesh);
-    cops.push({ type: types[k], mesh, x: 0, y: 0, z: 0, h: 0, speed: 32, phase: k * 2.1 });
+    cops.push({ type: types[k], mesh, x: 0, y: 0, z: 0, h: 0, speed: 32, phase: k * 2.1, hitCool: 0 });
   }
   copsGroup.visible = false;
 }
@@ -2382,7 +2382,7 @@ function addReinforcementCop() {
   const y = groundHeight(x, z);
   mesh.position.set(x, y, z);
   mesh.rotation.set(0, car.heading, 0, 'YXZ');
-  cops.push({ type, mesh, x, y, z, h: car.heading, speed: 30, phase: cops.length * 1.7 });
+  cops.push({ type, mesh, x, y, z, h: car.heading, speed: 30, phase: cops.length * 1.7, hitCool: 0 });
 }
 function resetCops() {
   while (cops.length > 3) {
@@ -2408,6 +2408,7 @@ function resetCops() {
     c.y = groundHeight(c.x, c.z);
     c.h = k === 2 ? car.heading + Math.PI : car.heading;
     c.speed = 26;
+    c.hitCool = 0;
     c.mesh.position.set(c.x, c.y, c.z);
     c.mesh.rotation.set(0, c.h, 0, 'YXZ');
   }
@@ -2524,30 +2525,51 @@ function updateCops(dt) {
     c.mesh.rotation.set(0, c.h, 0, 'YXZ');
     for (const w of c.mesh.userData.wheels) w.rotation.x += c.speed * dt / 0.36;
 
-    // Cop collision check (2 hits = busted!)
-    if (!busted && crashCool <= 0) {
-      const pd = Math.hypot(car.x - c.x, car.z - c.z);
-      if (pd < 3.45) {
-        crashCool = 2.0;
-        copHits++;
-        $('troubleHits').textContent = String(copHits);
-        shake = 0.9;
-        const nx = (car.x - c.x) / (pd || 1), nz = (car.z - c.z) / (pd || 1);
-        car.vx = car.vx * 0.35 + nx * 18;
-        car.vz = car.vz * 0.35 + nz * 18;
-        if (copHits >= 2) {
-          busted = true;
-          if (score >= 10) { recordTopScore(score); if (score > bestScore) bestScore = Math.floor(score); saveProfile(); }
-          score = 0; combo = 1; comboTimer = 0;
-          const anyFriendAlive = Array.from(remotes.values()).some((r) => r.alive !== false);
-          if (!anyFriendAlive) {
-            allBustedTimer = 2.6;
-            popup('BUSTED! (2/2) — RESTARTING…', '#ff3b3b');
+    if (c.hitCool > 0) c.hitCool -= dt;
+    // Solid OBB collision (cop never passes through player) + 6s per-cop hit cooldown
+    if (!busted) {
+      const px = car.x - c.x, pz = car.z - c.z;
+      if (Math.hypot(px, pz) < 8) {
+        const cfx = Math.sin(c.h), cfz = Math.cos(c.h);
+        const clx = px * -cfz + pz * cfx, clz = px * cfx + pz * cfz;
+        if (Math.abs(clx) < 2.02 && Math.abs(clz) < 4.45) {
+          const penX = 2.02 - Math.abs(clx), penZ = 4.45 - Math.abs(clz);
+          if (penX < penZ) {
+            const s = Math.sign(clx || 1) * penX;
+            car.x += -cfz * s * 0.55; car.z += cfx * s * 0.55;
+            c.x -= -cfz * s * 0.45; c.z -= cfx * s * 0.45;
           } else {
-            popup('BUSTED! SPECTATING FRIENDS…', '#ff3b3b');
+            const s = Math.sign(clz || 1) * penZ;
+            car.x += cfx * s * 0.55; car.z += cfz * s * 0.55;
+            c.x -= cfx * s * 0.45; c.z -= cfz * s * 0.45;
           }
-        } else {
-          popup('COP HIT! (1/2) — ESCAPE!', '#ff5a5a');
+          c.mesh.position.set(c.x, c.y, c.z);
+          const nx = (car.x - c.x) / (Math.hypot(car.x - c.x, car.z - c.z) || 1);
+          const nz = (car.z - c.z) / (Math.hypot(car.x - c.x, car.z - c.z) || 1);
+          car.vx = car.vx * 0.45 + nx * 14;
+          car.vz = car.vz * 0.45 + nz * 14;
+          c.speed *= 0.45;
+          shake = Math.max(shake, 0.45);
+          if (c.hitCool <= 0) {
+            c.hitCool = 6.0;
+            copHits++;
+            $('troubleHits').textContent = String(copHits);
+            shake = 0.9;
+            if (copHits >= 2) {
+              busted = true;
+              if (score >= 10) { recordTopScore(score); if (score > bestScore) bestScore = Math.floor(score); saveProfile(); }
+              score = 0; combo = 1; comboTimer = 0;
+              const anyFriendAlive = Array.from(remotes.values()).some((r) => r.alive !== false);
+              if (!anyFriendAlive) {
+                allBustedTimer = 2.6;
+                popup('BUSTED! (2/2) — RESTARTING…', '#ff3b3b');
+              } else {
+                popup('BUSTED! SPECTATING FRIENDS…', '#ff3b3b');
+              }
+            } else {
+              popup('COP HIT! (1/2) — ESCAPE!', '#ff5a5a');
+            }
+          }
         }
       }
     }
