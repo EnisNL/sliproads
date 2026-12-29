@@ -1441,35 +1441,60 @@ function hasRail(i, s) {
 const TREE_GRID_N = 120;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
 function buildTrees() {
-  // 1. Realistic Broadleaf Canopy Tree (tapered trunk + 3 branches + 7 organic foliage clusters)
+  const jitter = (g, amt = 0.18) => {
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
+      const n = Math.sin(vx * 7.3 + vy * 11.1 + vz * 5.7) * amt;
+      p.setXYZ(i, vx * (1 + n), vy * (1 + n * 0.7), vz * (1 + n));
+    }
+    g.computeVertexNormals();
+    return g;
+  };
+  // 1. High-Detail Broadleaf Canopy Tree (root flare, gnarled trunk, 5 branches, 14 jittered foliage clusters)
   const oakParts = [
-    colorize(new THREE.CylinderGeometry(0.18, 0.36, 3.2, 6).translate(0, 1.6, 0), 0x4e3622),
-    colorize(new THREE.CylinderGeometry(0.10, 0.16, 1.9, 5).rotateZ(0.55).translate(-0.65, 3.1, 0.2), 0x4e3622),
-    colorize(new THREE.CylinderGeometry(0.10, 0.16, 1.8, 5).rotateZ(-0.50).translate(0.60, 3.0, -0.25), 0x4e3622),
-    colorize(new THREE.CylinderGeometry(0.09, 0.14, 1.7, 5).rotateX(0.48).translate(0.1, 3.2, 0.6), 0x4e3622),
+    colorize(new THREE.CylinderGeometry(0.30, 0.54, 0.8, 7).translate(0, 0.4, 0), 0x3d2918),
+    colorize(new THREE.CylinderGeometry(0.18, 0.34, 3.2, 7).translate(0, 1.8, 0), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.09, 0.16, 2.2, 5).rotateZ(0.58).translate(-0.75, 3.4, 0.25), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.09, 0.16, 2.1, 5).rotateZ(-0.52).translate(0.72, 3.3, -0.25), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.08, 0.14, 1.9, 5).rotateX(0.50).translate(0.12, 3.4, 0.68), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.08, 0.13, 1.8, 5).rotateX(-0.48).translate(-0.15, 3.5, -0.62), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.07, 0.11, 1.5, 5).rotateZ(0.25).translate(-0.2, 4.3, 0.1), 0x4b331f),
   ];
   for (const [cx, cy, cz, rx, ry, rz, col] of [
-    [0.0,  4.8,  0.0, 2.1, 1.45, 2.0, 0x1b4d21],
-    [-1.2, 4.0,  0.4, 1.5, 1.15, 1.5, 0x28642b],
-    [1.2,  4.1, -0.4, 1.6, 1.20, 1.5, 0x225826],
-    [0.2,  4.2,  1.2, 1.4, 1.10, 1.4, 0x367d34],
-    [-0.3, 4.3, -1.2, 1.5, 1.15, 1.4, 0x1f5224],
-    [0.5,  5.5,  0.2, 1.3, 1.05, 1.3, 0x3a8536],
-    [-0.6, 5.2, -0.3, 1.2, 1.00, 1.2, 0x2c6e2e],
+    [0.0,  4.8,  0.0, 1.9, 1.35, 1.8, 0x17421d],
+    [-1.4, 4.1,  0.5, 1.3, 0.95, 1.3, 0x255c27],
+    [1.4,  4.2, -0.5, 1.4, 1.00, 1.3, 0x1f5222],
+    [0.3,  4.3,  1.4, 1.3, 0.95, 1.2, 0x2e6e2e],
+    [-0.4, 4.4, -1.4, 1.3, 1.00, 1.3, 0x1c4a20],
+    [0.7,  5.6,  0.3, 1.2, 0.90, 1.2, 0x3b8234],
+    [-0.8, 5.4, -0.4, 1.2, 0.92, 1.1, 0x32752f],
+    [0.0,  6.1,  0.0, 1.1, 0.85, 1.1, 0x46913a],
+    [-1.8, 3.6, -0.6, 0.95, 0.78, 0.95, 0x2a662a],
+    [1.7,  3.7,  0.7, 0.95, 0.80, 0.95, 0x357a31],
+    [0.9,  4.9, -1.2, 1.0, 0.82, 1.0, 0x2d6e2c],
+    [-0.9, 4.8,  1.2, 1.0, 0.82, 1.0, 0x3d8536],
   ]) {
-    oakParts.push(colorize(new THREE.IcosahedronGeometry(1, 1).scale(rx, ry, rz).translate(cx, cy, cz), col));
+    oakParts.push(colorize(jitter(new THREE.IcosahedronGeometry(1, 1)).scale(rx, ry, rz).translate(cx, cy, cz), col));
   }
   const treeGeo = mergeGeometries(oakParts.map((g) => g.index ? g.toNonIndexed() : g));
 
-  // 2. Realistic Coastal Palm Tree (curved trunk + 7 arching palm fronds)
+  // 2. High-Detail Coastal Palm Tree (7-segment curved trunk + coconuts + 10 arched 2-segment fronds)
   const palmParts = [];
-  for (let s = 0; s < 5; s++) {
-    palmParts.push(colorize(new THREE.CylinderGeometry(0.16 - s * 0.015, 0.20 - s * 0.015, 1.3, 6).rotateZ(s * 0.04).translate(s * 0.14, 0.65 + s * 1.22, 0), 0x6b4c2e));
+  for (let s = 0; s < 7; s++) {
+    palmParts.push(colorize(new THREE.CylinderGeometry(0.15 - s * 0.012, 0.21 - s * 0.012, 1.05, 6).rotateZ(s * 0.045).translate(s * 0.12, 0.52 + s * 0.98, 0), 0x6b4c2e));
   }
-  for (let f = 0; f < 7; f++) {
-    const a = (f / 7) * Math.PI * 2;
-    const frond = new THREE.ConeGeometry(0.55, 2.8, 4).scale(1.0, 1.0, 0.18).rotateX(1.18).rotateY(a).translate(0.58 + Math.sin(a) * 1.15, 6.45, Math.cos(a) * 1.15);
-    palmParts.push(colorize(frond, f % 2 === 0 ? 0x246628 : 0x337c32));
+  const topX = 0.72, topY = 7.1;
+  for (let c = 0; c < 3; c++) {
+    const ca = c * 2.1;
+    palmParts.push(colorize(new THREE.IcosahedronGeometry(0.17, 0).translate(topX + Math.cos(ca) * 0.22, topY - 0.18, Math.sin(ca) * 0.22), 0x3f2a18));
+  }
+  for (let f = 0; f < 10; f++) {
+    const a = (f / 10) * Math.PI * 2 + (f % 2) * 0.18;
+    const pitch = f % 2 === 0 ? 1.05 : 1.32;
+    const f1 = new THREE.ConeGeometry(0.46, 1.8, 4).scale(1.0, 1.0, 0.14).rotateX(pitch).rotateY(a).translate(topX + Math.sin(a) * 0.85, topY + (f % 2 === 0 ? 0.25 : 0.05), Math.cos(a) * 0.85);
+    const f2 = new THREE.ConeGeometry(0.36, 1.7, 4).scale(1.0, 1.0, 0.12).rotateX(pitch + 0.45).rotateY(a).translate(topX + Math.sin(a) * 2.1, topY - 0.35, Math.cos(a) * 2.1);
+    palmParts.push(colorize(f1, f % 2 === 0 ? 0x246628 : 0x327d31), colorize(f2, f % 2 === 0 ? 0x2f752f : 0x3e8c39));
   }
   const palmGeo = mergeGeometries(palmParts.map((g) => g.index ? g.toNonIndexed() : g));
 
