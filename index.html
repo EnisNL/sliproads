@@ -2758,7 +2758,7 @@ function updatePlayer(dt) {
 
   const gh = groundHeight(car.x, car.z);
   car.onRoad = gOnRoad;
-  car.y = gh > car.y ? lerp(car.y, gh, 1 - Math.exp(-dt * 30)) : lerp(car.y, gh, 1 - Math.exp(-dt * 12));
+  car.y = car.onRoad ? gh : (gh > car.y ? lerp(car.y, gh, 1 - Math.exp(-dt * 30)) : lerp(car.y, gh, 1 - Math.exp(-dt * 18)));
 
   // Off-road dirt vibration & suspension shake
   const dirtJitter = (!car.onRoad && sp > 2.5) ? clamp(sp / 36, 0.08, 0.42) : 0;
