@@ -1381,8 +1381,8 @@ function finishTerrain({ geo, raw, pre }) {
     const onBridgeSpan = nr && !nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF - 4;
     if (nr && !onBridgeSpan) {
       dRoad = nr.d;
-      const flat = nr.w / 2 + 42;
-      h = lerp(nr.ry[nr.i] - 0.25, h, smooth((dRoad - flat) / 145));
+      const flat = nr.w / 2 + 54;
+      h = lerp(nr.ry[nr.i] - 1.45, h, smooth((dRoad - flat) / 145));
     }
     const rn = nearestIn(RIVER_IDX, x, z, 1);
     if (rn) {
