@@ -37,6 +37,12 @@
   .pbtn { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); color: #fff; border-radius: 5px; padding: 6px 4px; font-size: 11px; font-weight: 700; cursor: pointer; }
   .pbtn:hover { background: rgba(255,255,255,0.18); }
   .pbtn.on { background: #e11d48; border-color: #fb7185; }
+  @keyframes copFlash {
+    0%   { border-color: #ff2238; box-shadow: 0 0 14px rgba(255,34,56,0.65); background: rgba(255,34,56,0.22); }
+    100% { border-color: #2563eb; box-shadow: 0 0 14px rgba(37,99,235,0.65); background: rgba(37,99,235,0.22); }
+  }
+  .troubleBtn { animation: copFlash 0.55s infinite alternate; font-weight: 900 !important; letter-spacing: 1px; color: #fff !important; }
+  .troubleBtn.off { animation: none; opacity: 0.72; }
   .row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-top: 1px solid rgba(255,255,255,0.07); }
   .row label { opacity: 0.88; }
   .row input[type=checkbox] { accent-color: #e11d48; width: 15px; height: 15px; cursor: pointer; }
@@ -147,6 +153,10 @@
           <div id="profileName" style="font-size:14px;font-weight:800;margin-top:2px;color:#fff">Guest</div>
         </div>
         <button class="pill" id="btnOpenAuth">SIGN IN</button>
+      </div>
+      <div style="margin:8px 0 8px;display:grid;grid-template-columns:1fr 1fr;gap:6px">
+        <button class="secBtn" id="btnModeFree" style="margin-top:0;border-color:#5dffb0;color:#5dffb0">FREE DRIVE</button>
+        <button class="secBtn troubleBtn off" id="btnModeTrouble" style="margin-top:0">TROUBLE (COPS)</button>
       </div>
       <div style="margin:8px 0 10px;padding:10px 12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:6px;display:flex;justify-content:space-between;align-items:center">
         <div>
@@ -415,6 +425,7 @@
 <div id="score">
   <div id="scoreVal">0</div>
   <div id="comboRow"><span id="combo">x1</span><div id="comboBar"><div id="comboFill"></div></div></div>
+  <div id="troubleHud" style="display:none;margin-top:4px;font-size:11px;font-weight:900;letter-spacing:1.4px;color:#ff5a5a">TROUBLE · HITS <span id="troubleHits">0</span> / 2</div>
 </div>
 <div id="popup"></div>
 
@@ -735,9 +746,10 @@ scene.add(sun, sun.target);
 // =====================================================================================
 // WORLD DATA & SPATIAL INDEX
 // =====================================================================================
-const SIZE = 8000, SEG = 256, CELLSZ = SIZE / SEG, HALF = SIZE / 2, ROW = SEG + 1;
-const ROAD_W = 15;
+const SIZE = 22400, SEG = 320, CELLSZ = SIZE / SEG, HALF = SIZE / 2, ROW = SEG + 1;
+const ROAD_W = 19, SPLIT_W = 13.5;
 let M, SP, RX, RZ, RY, TX, TZ, NX, NZ, WATER = 0, FOG_BASE = 0;
+let BRANCHES = [];
 let HM;
 const GCELL = 100;
 const gkey = (cx, cz) => cx * 100000 + cz;
@@ -764,6 +776,17 @@ function nearestIn(idx, x, z, cells) {
 }
 let ROAD_IDX, RIVER_IDX;
 const nearestRoad = (x, z, cells) => nearestIn(ROAD_IDX, x, z, cells);
+function nearestAnyRoad(x, z, cells) {
+  let best = nearestIn(ROAD_IDX, x, z, cells);
+  let bestObj = best ? { i: best.i, d: best.d, w: ROAD_W, rx: RX, ry: RY, rz: RZ, tx: TX, tz: TZ, nx: NX, nz: NZ, m: M } : null;
+  for (let b = 0; b < BRANCHES.length; b++) {
+    const br = BRANCHES[b], nb = nearestIn(br.IDX, x, z, cells);
+    if (nb && (!bestObj || nb.d < bestObj.d)) {
+      bestObj = { i: nb.i, d: nb.d, w: br.W, rx: br.RX, ry: br.RY, rz: br.RZ, tx: br.TX, tz: br.TZ, nx: br.NX, nz: br.NZ, m: br.M, isBranch: true };
+    }
+  }
+  return bestObj;
+}
 
 function sampleTerrain(x, z) {
   const fx = clamp((x + HALF) / CELLSZ, 0, SEG - 0.0001), fz = clamp((z + HALF) / CELLSZ, 0, SEG - 0.0001);
@@ -775,14 +798,14 @@ let gOnRoad = false;
 function groundHeight(x, z) {
   let h = sampleTerrain(x, z);
   gOnRoad = false;
-  const nr = nearestRoad(x, z, 1);
+  const nr = nearestAnyRoad(x, z, 1);
   if (nr) {
-    const i = nr.i, ex = x - RX[i], ez = z - RZ[i];
-    const lat = ex * NX[i] + ez * NZ[i];
-    if (Math.abs(lat) < ROAD_W / 2 + 0.4) {
-      const along = ex * TX[i] + ez * TZ[i];
-      const j = along >= 0 ? (i + 1) % M : (i - 1 + M) % M;
-      h = Math.max(h, lerp(RY[i], RY[j], Math.min(1, Math.abs(along) / SP)) + 0.03);
+    const i = nr.i, ex = x - nr.rx[i], ez = z - nr.rz[i];
+    const lat = ex * nr.nx[i] + ez * nr.nz[i];
+    if (Math.abs(lat) < nr.w / 2 + 0.4) {
+      const along = ex * nr.tx[i] + ez * nr.tz[i];
+      const j = nr.isBranch ? clamp(along >= 0 ? i + 1 : i - 1, 0, nr.m - 1) : (along >= 0 ? (i + 1) % nr.m : (i - 1 + nr.m) % nr.m);
+      h = Math.max(h, lerp(nr.ry[i], nr.ry[j], Math.min(1, Math.abs(along) / SP)) + 0.03);
       gOnRoad = true;
     }
   }
@@ -793,15 +816,15 @@ function groundHeight(x, z) {
 // ROAD, RIVERS, BRIDGES, GUARDRAILS, STREETLAMPS
 // =====================================================================================
 function buildRoad() {
-  const ctrl = [], NC = 34;
+  const ctrl = [], NC = 44;
   for (let k = 0; k < NC; k++) {
     const a = k / NC * Math.PI * 2;
-    const r = 1260 + 320 * Math.sin(a * 3.0) + 190 * Math.cos(a * 5.0) + 340 * noise2(Math.cos(a) * 1.3 + 7, Math.sin(a) * 1.3 + 3) + 160 * noise2(Math.cos(a) * 3.5 - 2, Math.sin(a) * 3.5 + 9);
+    const r = 3500 + 820 * Math.sin(a * 3.0) + 460 * Math.cos(a * 5.0) + 840 * noise2(Math.cos(a) * 1.3 + 7, Math.sin(a) * 1.3 + 3) + 380 * noise2(Math.cos(a) * 3.5 - 2, Math.sin(a) * 3.5 + 9);
     ctrl.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
   }
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
   const len = curve.getLength();
-  M = Math.round(len / 2.5); SP = len / M;
+  M = Math.round(len / 3.0); SP = len / M;
   const pts = curve.getSpacedPoints(M);
   RX = new Float32Array(M); RZ = new Float32Array(M);
   TX = new Float32Array(M); TZ = new Float32Array(M); NX = new Float32Array(M); NZ = new Float32Array(M);
@@ -820,10 +843,10 @@ function buildRoad() {
   let ry = new Float32Array(M);
   for (let i = 0; i < M; i++) {
     const t = (i / M) * Math.PI * 2;
-    const climb = 115 * Math.pow(Math.max(0, Math.sin(t)), 1.55) + 85 * Math.pow(Math.max(0, Math.sin(t * 2 + 1.1)), 1.5);
+    const climb = 140 * Math.pow(Math.max(0, Math.sin(t)), 1.55) + 105 * Math.pow(Math.max(0, Math.sin(t * 2 + 1.1)), 1.5);
     ry[i] = mountain(RX[i], RZ[i]) + climb;
   }
-  for (let p = 0; p < 2; p++) ry = blur(ry, 18);
+  for (let p = 0; p < 2; p++) ry = blur(ry, 22);
   for (let i = 0; i < M; i++) ry[i] = ry[i] * 0.94 + 26;
   const maxD = 0.155 * SP;
   for (let p = 0; p < 6; p++) {
@@ -832,6 +855,41 @@ function buildRoad() {
   }
   RY = blur(blur(ry, 8), 8);
   ROAD_IDX = makeIndex(RX, RZ);
+
+  // Build 3 two-lane mountain-pass road splits (shortcuts across the giant loop)
+  BRANCHES = [];
+  const splits = [[0.04, 0.44], [0.22, 0.72], [0.56, 0.90]];
+  for (let sIdx = 0; sIdx < splits.length; sIdx++) {
+    const i0 = Math.floor(splits[sIdx][0] * M), i1 = Math.floor(splits[sIdx][1] * M);
+    const bCtrl = [];
+    const p0 = new THREE.Vector3(RX[i0], 0, RZ[i0]), p1 = new THREE.Vector3(RX[i1], 0, RZ[i1]);
+    const dir = new THREE.Vector3().subVectors(p1, p0);
+    const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+    for (let k = 0; k <= 8; k++) {
+      const f = k / 8;
+      const pt = new THREE.Vector3().lerpVectors(p0, p1, f);
+      const sway = Math.sin(f * Math.PI) * (sIdx % 2 === 0 ? 520 : -520) + Math.sin(f * Math.PI * 2) * 260;
+      if (k > 0 && k < 8) pt.addScaledVector(perp, sway);
+      bCtrl.push(pt);
+    }
+    const bCurve = new THREE.CatmullRomCurve3(bCtrl, false, 'centripetal');
+    const bLen = bCurve.getLength(), bM = Math.max(40, Math.round(bLen / 3.0));
+    const bPts = bCurve.getSpacedPoints(bM - 1);
+    const bRX = new Float32Array(bM), bRZ = new Float32Array(bM), bRY = new Float32Array(bM);
+    const bTX = new Float32Array(bM), bTZ = new Float32Array(bM), bNX = new Float32Array(bM), bNZ = new Float32Array(bM);
+    for (let i = 0; i < bM; i++) {
+      bRX[i] = bPts[i].x; bRZ[i] = bPts[i].z;
+      const f = i / (bM - 1);
+      bRY[i] = lerp(RY[i0], RY[i1], f) + Math.sin(f * Math.PI) * 55;
+    }
+    for (let i = 0; i < bM; i++) {
+      const a = Math.min(bM - 1, i + 1), b = Math.max(0, i - 1);
+      const tx = bRX[a] - bRX[b], tz = bRZ[a] - bRZ[b], l = Math.hypot(tx, tz) || 1;
+      bTX[i] = tx / l; bTZ[i] = tz / l; bNX[i] = -bTZ[i]; bNZ[i] = bTX[i];
+    }
+    BRANCHES.push({ RX: bRX, RY: bRY, RZ: bRZ, TX: bTX, TZ: bTZ, NX: bNX, NZ: bNZ, M: bM, W: SPLIT_W, i0, i1, IDX: makeIndex(bRX, bRZ) });
+  }
+
   let mn = Infinity, avg = 0;
   for (let i = 0; i < M; i++) { mn = Math.min(mn, RY[i]); avg += RY[i] / M; }
   WATER = mn - 7;
@@ -840,11 +898,11 @@ function buildRoad() {
 
 function buildRivers() {
   const xs = [], zs = [];
-  for (let r = 0; r < 3; r++) {
-    const a0 = r * 2.1 + 0.4;
-    let x = Math.cos(a0) * 3900, z = Math.sin(a0) * 3900;
+  for (let r = 0; r < 4; r++) {
+    const a0 = r * 1.6 + 0.4;
+    let x = Math.cos(a0) * 10500, z = Math.sin(a0) * 10500;
     let hd = a0 + Math.PI + noise2(r * 3.1, 1.7) * 0.5;
-    for (let k = 0; k < 720; k++) {
+    for (let k = 0; k < 1800; k++) {
       hd += noise2(r * 7.3 + k * 0.015, 3.3) * 0.09;
       x += Math.cos(hd) * 12; z += Math.sin(hd) * 12;
       if (Math.abs(x) > HALF - 20 || Math.abs(z) > HALF - 20) { if (k > 60) break; continue; }
@@ -888,10 +946,12 @@ function makeRoadTextures() {
     r.fillStyle = pg; r.beginPath(); r.arc(px, py, pr, 0, Math.PI * 2); r.fill();
   }
   c.fillStyle = '#ebebe2';
-  c.fillRect(19, 0, 5, H); c.fillRect(232, 0, 5, H);
+  c.fillRect(14, 0, 5, H); c.fillRect(237, 0, 5, H);
   c.fillStyle = '#f5c542';
-  for (let y = 0; y < H; y += 128) c.fillRect(125, y, 6, 64);
-  r.fillStyle = 'rgb(110,110,110)'; r.fillRect(19, 0, 5, H); r.fillRect(232, 0, 5, H);
+  for (let y = 0; y < H; y += 128) c.fillRect(126, y, 4, 64);
+  c.fillStyle = 'rgba(235,235,226,0.72)';
+  for (let y = 0; y < H; y += 96) { c.fillRect(85, y, 4, 42); c.fillRect(167, y, 4, 42); }
+  r.fillStyle = 'rgb(110,110,110)'; r.fillRect(14, 0, 5, H); r.fillRect(237, 0, 5, H);
   const mk = (canvas, srgb) => {
     const t = new THREE.CanvasTexture(canvas);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -912,8 +972,8 @@ function buildRoadMesh() {
   });
   envMats.push(roadMat);
 
-  // Split road & guardrails into 16 frustum-culled chunks for high FPS
-  const RCHUNKS = 16;
+  // Split road & guardrails into 32 frustum-culled chunks for high FPS on 8x map
+  const RCHUNKS = 32;
   const skirtMat = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.92, metalness: 0.05 });
   for (let c = 0; c < RCHUNKS; c++) {
     const k0 = Math.floor((c / RCHUNKS) * M), k1 = Math.floor(((c + 1) / RCHUNKS) * M);
@@ -1005,6 +1065,24 @@ function buildRoadMesh() {
     railMesh.receiveShadow = true;
     railMesh.matrixAutoUpdate = false; railMesh.updateMatrix();
     scene.add(railMesh);
+  }
+
+  // Build 2-lane mountain-pass road splits
+  for (const br of BRANCHES) {
+    const bPos = [], bUv = [], bIdx = [];
+    for (let k = 0; k < br.M; k++) {
+      const w = br.W / 2;
+      bPos.push(br.RX[k] - br.NX[k] * w, br.RY[k] + 0.03, br.RZ[k] - br.NZ[k] * w, br.RX[k] + br.NX[k] * w, br.RY[k] + 0.03, br.RZ[k] + br.NZ[k] * w);
+      const v = k * SP / 40;
+      bUv.push(0, v, 1, v);
+      if (k < br.M - 1) { const a = k * 2; bIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
+    bg.setAttribute('uv', new THREE.Float32BufferAttribute(bUv, 2));
+    bg.setIndex(bIdx); bg.computeVertexNormals(); bg.computeBoundingSphere();
+    const bm = new THREE.Mesh(bg, roadMat); bm.receiveShadow = true; bm.matrixAutoUpdate = false; bm.updateMatrix();
+    scene.add(bm);
   }
 
   // Retro-reflective road delineator poles (emissive amber/red reflectors)
@@ -1122,8 +1200,8 @@ function finishTerrain({ geo, raw, pre }) {
     const x = pos.getX(i), z = pos.getZ(i);
     ero[i] = (raw[i] - pre[i]) * CELLSZ;
     let h = raw[i] * CELLSZ, dRoad = 1e9;
-    const nr = nearestRoad(x, z, 2);
-    if (nr) { dRoad = nr.d; h = lerp(RY[nr.i] - 0.75, h, smooth((dRoad - flat) / 145)); }
+    const nr = nearestAnyRoad(x, z, 2);
+    if (nr) { dRoad = nr.d; h = lerp(nr.ry[nr.i] - 0.75, h, smooth((dRoad - flat) / 145)); }
     const rn = nearestIn(RIVER_IDX, x, z, 1);
     if (rn) {
       const rw = 22 + 10 * noise2(rn.i * 0.01, 5.5);
@@ -1139,7 +1217,7 @@ function finishTerrain({ geo, raw, pre }) {
   const nrmArr = geo.attributes.normal.array;
   const posArr = pos.array;
   // Split into 8x8 frustum-culled chunks (cuts ~70-75% of terrain triangles per frame!)
-  const CHUNKS = 8, CSEG = SEG / CHUNKS, CROW = CSEG + 1;
+  const CHUNKS = 10, CSEG = SEG / CHUNKS, CROW = CSEG + 1;
   for (let cz = 0; cz < CHUNKS; cz++) for (let cx = 0; cx < CHUNKS; cx++) {
     const vCount = CROW * CROW;
     const cPos = new Float32Array(vCount * 3);
@@ -1185,10 +1263,13 @@ function colorize(g, hex) {
 const treesGroup = new THREE.Group();
 scene.add(treesGroup);
 function hasRail(i, s) {
+  for (const br of BRANCHES) {
+    if (Math.abs(i - br.i0) < 22 || Math.abs(i - br.i1) < 22) return false;
+  }
   return Math.sin(i * 0.022 + s * 0.8) > -0.38;
 }
 
-const TREE_GRID_N = 64;
+const TREE_GRID_N = 96;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
 function buildTrees() {
   const parts = [colorize(new THREE.CylinderGeometry(0.2, 0.32, 1.8, 5).translate(0, 0.9, 0), 0x4a3426)];
@@ -1199,7 +1280,7 @@ function buildTrees() {
   }
   const treeGeo = mergeGeometries(parts);
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, flatShading: true, envMapIntensity: 0.0 });
-  const COUNT = 1600, CHUNKS = 8, CSZ = SIZE / CHUNKS;
+  const COUNT = 2600, CHUNKS = 12, CSZ = SIZE / CHUNKS;
   const buckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   let placed = 0, tries = 0;
@@ -1209,8 +1290,8 @@ function buildTrees() {
     const off = ROAD_W / 2 + 5.5 + Math.pow(Math.random(), 2.2) * 260;
     const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * 20;
     const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * 20;
-    const nr = nearestRoad(x, z, 1);
-    if (nr && nr.d < ROAD_W / 2 + 4.5) continue;
+    const nr = nearestAnyRoad(x, z, 1);
+    if (nr && nr.d < nr.w / 2 + 5.5) continue;
     const h = sampleTerrain(x, z);
     if (h < WATER + 1.8) continue;
     const slope = (Math.abs(sampleTerrain(x + 3, z) - sampleTerrain(x - 3, z)) + Math.abs(sampleTerrain(x, z + 3) - sampleTerrain(x, z - 3))) / 6;
@@ -2250,7 +2331,158 @@ const GEARS = [13, 24, 36, 49, 62, 76, 98];
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _susp = new THREE.Quaternion(), _eu = new THREE.Euler(0, 0, 0, 'YXZ');
 const _X = new THREE.Vector3(), _Y = new THREE.Vector3(), _Z = new THREE.Vector3();
 
+// =====================================================================================
+// TROUBLE MODE (3 COP CARS: SEDAN, SUV, TRUCK + SIREN + 2-HIT GAME OVER + MP SUPPORT)
+// =====================================================================================
+let gameMode = 'free'; // 'free' | 'trouble'
+let copHits = 0, busted = false, allBustedTimer = 0;
+const cops = [], copsGroup = new THREE.Group();
+scene.add(copsGroup);
+
+function makeCopCar(copType) {
+  const baseSpec = copType === 'truck' ? CAR_SPECS[10] : (copType === 'suv' ? CAR_SPECS[13] : CAR_SPECS[1]);
+  const mesh = makeCar(0x11151c, false, baseSpec, false);
+  // White police doors / roof stripe + Red/Blue roof lightbar
+  const doorW = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.34, 1.35), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.3, metalness: 0.2 }));
+  doorW.position.set(0, baseSpec.shape === 'car' ? 0.62 : 0.92, 0.05);
+  const barY = baseSpec.roofY + 0.07;
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xff1a2b, emissive: 0xff1a2b, emissiveIntensity: 8 });
+  const bluMat = new THREE.MeshStandardMaterial({ color: 0x1e6bff, emissive: 0x1e6bff, emissiveIntensity: 0 });
+  const redBar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.11, 0.24), redMat);
+  redBar.position.set(-0.30, barY, baseSpec.cabZ);
+  const bluBar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.11, 0.24), bluMat);
+  bluBar.position.set(0.30, barY, baseSpec.cabZ);
+  const copLight = new THREE.PointLight(0xff1a2b, 0, 32, 1.6);
+  copLight.position.set(0, barY + 0.35, baseSpec.cabZ);
+  mesh.add(doorW, redBar, bluBar, copLight);
+  mesh.userData.redMat = redMat;
+  mesh.userData.bluMat = bluMat;
+  mesh.userData.copLight = copLight;
+  return mesh;
+}
+function spawnCops() {
+  const types = ['sedan', 'suv', 'truck'];
+  for (let k = 0; k < types.length; k++) {
+    const mesh = makeCopCar(types[k]);
+    copsGroup.add(mesh);
+    cops.push({ type: types[k], mesh, x: 0, y: 0, z: 0, h: 0, speed: 32, phase: k * 2.1 });
+  }
+  copsGroup.visible = false;
+}
+function resetCops() {
+  copHits = 0; busted = false; allBustedTimer = 0;
+  $('troubleHits').textContent = '0';
+  $('troubleHud').style.display = gameMode === 'trouble' ? 'block' : 'none';
+  copsGroup.visible = gameMode === 'trouble';
+  if (gameMode !== 'trouble') return;
+  const fX = Math.sin(car.heading), fZ = Math.cos(car.heading), rX = -fZ, rZ = fX;
+  const offsets = [[-45, -3.5], [-85, 3.5], [165, 0]];
+  for (let k = 0; k < cops.length; k++) {
+    const c = cops[k], [df, dr] = offsets[k];
+    c.x = car.x + fX * df + rX * dr;
+    c.z = car.z + fZ * df + rZ * dr;
+    c.y = groundHeight(c.x, c.z);
+    c.h = k === 2 ? car.heading + Math.PI : car.heading;
+    c.speed = 32;
+    c.mesh.position.set(c.x, c.y, c.z);
+    c.mesh.rotation.set(0, c.h, 0, 'YXZ');
+  }
+}
+function setGameMode(mode) {
+  gameMode = mode === 'trouble' ? 'trouble' : 'free';
+  $('btnModeFree').style.borderColor = gameMode === 'free' ? '#5dffb0' : 'rgba(255,255,255,0.2)';
+  $('btnModeFree').style.color = gameMode === 'free' ? '#5dffb0' : '#fff';
+  $('btnModeTrouble').classList.toggle('off', gameMode !== 'trouble');
+  $('troubleHud').style.display = gameMode === 'trouble' ? 'block' : 'none';
+  copsGroup.visible = gameMode === 'trouble' && started;
+}
+function updateCops(dt) {
+  if (gameMode !== 'trouble' || !started) { copsGroup.visible = false; return; }
+  copsGroup.visible = true;
+  if (allBustedTimer > 0) {
+    allBustedTimer -= dt;
+    if (allBustedTimer <= 0) {
+      placeOnRoad(0);
+      resetCops();
+      popup('NEW CHASE STARTED!', '#00f5ff');
+    }
+    return;
+  }
+  const flash = Math.floor(simTime * 7.5) % 2 === 0;
+  // Choose nearest alive target (self or alive remote friends)
+  const targets = [];
+  if (!busted) targets.push({ x: car.x, z: car.z, self: true });
+  for (const r of remotes.values()) {
+    if (r.alive !== false) targets.push({ x: r.mesh.position.x, z: r.mesh.position.z, self: false });
+  }
+  for (let k = 0; k < cops.length; k++) {
+    const c = cops[k];
+    const isRed = (k % 2 === 0) ? flash : !flash;
+    c.mesh.userData.redMat.emissiveIntensity = isRed ? 12 : 0.4;
+    c.mesh.userData.bluMat.emissiveIntensity = isRed ? 0.4 : 12;
+    c.mesh.userData.copLight.color.setHex(isRed ? 0xff1a2b : 0x1e6bff);
+    c.mesh.userData.copLight.intensity = 60;
+    if (!targets.length) continue;
+    let tgt = targets[0], bestD = 1e18;
+    for (const tg of targets) {
+      const d = (tg.x - c.x) ** 2 + (tg.z - c.z) ** 2;
+      if (d < bestD) { bestD = d; tgt = tg; }
+    }
+    const dist = Math.sqrt(bestD);
+    const desiredH = Math.atan2(tgt.x - c.x, tgt.z - c.z);
+    let dh = desiredH - c.h;
+    while (dh > Math.PI) dh -= Math.PI * 2;
+    while (dh < -Math.PI) dh += Math.PI * 2;
+    c.h += clamp(dh, -1.7 * dt, 1.7 * dt);
+    const baseSp = c.type === 'sedan' ? 56 : (c.type === 'suv' ? 52 : 48);
+    const targetSp = clamp(baseSp + (dist - 35) * 0.25, 28, 78);
+    c.speed = lerp(c.speed, targetSp, 1 - Math.exp(-dt * 2.2));
+    c.x += Math.sin(c.h) * c.speed * dt;
+    c.z += Math.cos(c.h) * c.speed * dt;
+    c.y = groundHeight(c.x, c.z);
+    c.mesh.position.set(c.x, c.y, c.z);
+    c.mesh.rotation.set(0, c.h, 0, 'YXZ');
+    for (const w of c.mesh.userData.wheels) w.rotation.x += c.speed * dt / 0.36;
+
+    // Cop collision check (2 hits = busted!)
+    if (!busted && crashCool <= 0) {
+      const pd = Math.hypot(car.x - c.x, car.z - c.z);
+      if (pd < 3.45) {
+        crashCool = 2.0;
+        copHits++;
+        $('troubleHits').textContent = String(copHits);
+        shake = 0.9;
+        const nx = (car.x - c.x) / (pd || 1), nz = (car.z - c.z) / (pd || 1);
+        car.vx = car.vx * 0.35 + nx * 18;
+        car.vz = car.vz * 0.35 + nz * 18;
+        if (copHits >= 2) {
+          busted = true;
+          if (score >= 10) { recordTopScore(score); if (score > bestScore) bestScore = Math.floor(score); saveProfile(); }
+          score = 0; combo = 1; comboTimer = 0;
+          const anyFriendAlive = Array.from(remotes.values()).some((r) => r.alive !== false);
+          if (!anyFriendAlive) {
+            allBustedTimer = 2.6;
+            popup('BUSTED! (2/2) — RESTARTING…', '#ff3b3b');
+          } else {
+            popup('BUSTED! SPECTATING FRIENDS…', '#ff3b3b');
+          }
+        } else {
+          popup('COP HIT! (1/2) — ESCAPE!', '#ff5a5a');
+        }
+      }
+    }
+  }
+  if (busted && allBustedTimer <= 0) {
+    const anyFriendAlive = Array.from(remotes.values()).some((r) => r.alive !== false);
+    if (!anyFriendAlive) {
+      allBustedTimer = 2.6;
+      popup('ALL BUSTED! RESTARTING…', '#ff3b3b');
+    }
+  }
+}
+
 function updatePlayer(dt) {
+  if (busted) return;
   const fX = Math.sin(car.heading), fZ = Math.cos(car.heading);
   const rX = -fZ, rZ = fX;
   let vF = car.vx * fX + car.vz * fZ, vR = car.vx * rX + car.vz * rZ;
@@ -2496,6 +2728,16 @@ function updateCamera(dt) {
     camera.lookAt(car.x - rx * 0.85, car.y + 0.75, car.z - rz * 0.85);
     camera.updateMatrixWorld();
     return;
+  }
+  if (busted) {
+    const aliveRemote = Array.from(remotes.values()).find((r) => r.alive !== false);
+    if (aliveRemote) {
+      const rp = aliveRemote.mesh.position;
+      camera.position.set(rp.x - 6, rp.y + 3.2, rp.z - 6);
+      camera.lookAt(rp.x, rp.y + 1.0, rp.z);
+      camera.updateMatrixWorld();
+      return;
+    }
   }
   const fX = Math.sin(car.heading), fZ = Math.cos(car.heading);
   const speed = Math.hypot(car.vx, car.vz);
@@ -2978,6 +3220,12 @@ function drawMinimap() {
       if (i === 0) roadPath2D.moveTo(x, y); else roadPath2D.lineTo(x, y);
     }
     roadPath2D.closePath();
+    for (const br of BRANCHES) {
+      for (let i = 0; i < br.M; i += 6) {
+        const x = br.RX[i] * sc, y = br.RZ[i] * sc;
+        if (i === 0) roadPath2D.moveTo(x, y); else roadPath2D.lineTo(x, y);
+      }
+    }
   }
   ctx.clearRect(0, 0, W, H);
   ctx.save();
@@ -3004,6 +3252,14 @@ function drawMinimap() {
   for (const r of remotes.values()) {
     const x = (r.mesh.position.x - car.x) * sc, y = (r.mesh.position.z - car.z) * sc;
     if (x * x + y * y < 10000) { ctx.beginPath(); ctx.arc(x, y, 4.2, 0, Math.PI * 2); ctx.fill(); }
+  }
+  // Cop car flashing dots
+  if (gameMode === 'trouble') {
+    ctx.fillStyle = (Math.floor(simTime * 7) % 2 === 0) ? '#ff2238' : '#2563eb';
+    for (const c of cops) {
+      const x = (c.x - car.x) * sc, y = (c.z - car.z) * sc;
+      if (x * x + y * y < 10000) { ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); }
+    }
   }
   ctx.restore();
   // Player arrow
@@ -3085,11 +3341,16 @@ function initAudio() {
   const ns = ctx.createBufferSource(); ns.buffer = buf; ns.loop = true;
   const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 500; nf.Q.value = 0.6;
   const ng = ctx.createGain(); ng.gain.value = 0;
+  // Police siren (Trouble mode)
+  const sr = ctx.createOscillator(); sr.type = 'sawtooth';
+  const srf = ctx.createBiquadFilter(); srf.type = 'lowpass'; srf.frequency.value = 1350;
+  const srg = ctx.createGain(); srg.gain.value = 0;
   o1.connect(f); o2.connect(g2); g2.connect(f); f.connect(g); g.connect(ctx.destination);
   tb.connect(tbg); tbg.connect(ctx.destination);
   ns.connect(nf); nf.connect(ng); ng.connect(ctx.destination);
-  o1.start(); o2.start(); tb.start(); ns.start();
-  audio = { ctx, o1, o2, g2, f, g, tb, tbg, nf, ng };
+  sr.connect(srf); srf.connect(srg); srg.connect(ctx.destination);
+  o1.start(); o2.start(); tb.start(); ns.start(); sr.start();
+  audio = { ctx, o1, o2, g2, f, g, tb, tbg, nf, ng, sr, srg };
   applyCarSound();
 }
 function updateAudio() {
@@ -3106,6 +3367,14 @@ function updateAudio() {
   audio.g.gain.setTargetAtTime(isMute ? 0 : 0.036 + car.throttle * 0.05, t, 0.08);
   audio.nf.frequency.setTargetAtTime(slip > 3 ? 1150 : 480, t, 0.08);
   audio.ng.gain.setTargetAtTime(isMute ? 0 : Math.min(0.14, speed * speed * 0.00003 + (slip > 3 ? 0.06 : 0)), t, 0.12);
+  if (gameMode === 'trouble' && !isMute && !busted && cops.length) {
+    let minD = 1e9;
+    for (const c of cops) minD = Math.min(minD, Math.hypot(c.x - car.x, c.z - car.z));
+    audio.sr.frequency.setTargetAtTime(860 + 280 * Math.sin(simTime * 5.4), t, 0.03);
+    audio.srg.gain.setTargetAtTime(clamp(1 - minD / 280, 0.12, 1.0) * 0.042, t, 0.06);
+  } else {
+    audio.srg.gain.setTargetAtTime(0, t, 0.08);
+  }
 }
 
 // =====================================================================================
@@ -3429,6 +3698,16 @@ function drawPauseMap() {
     if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
   }
   ctx.closePath(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+  ctx.lineWidth = 2.2;
+  for (const br of BRANCHES) {
+    ctx.beginPath();
+    for (let i = 0; i < br.M; i += 6) {
+      const x = br.RX[i] * sc + ox, y = br.RZ[i] * sc + oy;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
   ctx.fillStyle = '#fbbf24';
   for (let k = 0; k < trafficCount; k++) {
     const t = traffic[k];
@@ -3458,6 +3737,8 @@ function goToMainMenu() {
   saveProfile();
   paused = false;
   started = false;
+  busted = false;
+  copsGroup.visible = false;
   $('pauseModal').classList.remove('open');
   $('overlay').style.display = 'flex';
   enterShowroom();
@@ -3488,6 +3769,8 @@ function applyNeon(idx) {
   saveProfile();
 }
 
+$('btnModeFree').addEventListener('click', () => setGameMode('free'));
+$('btnModeTrouble').addEventListener('click', () => setGameMode('trouble'));
 $('btnOpenAuth').addEventListener('click', () => { setAuthMsg(''); $('authModal').classList.add('open'); if (currentUser) $('authUser').value = currentUser; });
 $('btnAuthClose').addEventListener('click', () => $('authModal').classList.remove('open'));
 $('btnAuthLogin').addEventListener('click', authLogin);
@@ -3566,6 +3849,7 @@ function start() {
   paused = false;
   stageGroup.visible = false;
   placeOnRoad(0);
+  resetCops();
   havePrev = false;
   $('overlay').style.display = 'none';
   try { initAudio(); audio.ctx.resume(); } catch (err) { console.warn(err); }
@@ -3595,6 +3879,7 @@ function mpLocalPacket() {
     vF: +car.vF.toFixed(1), st: +car.steer.toFixed(2),
     brk: (keys.KeyS || keys.ArrowDown) ? 1 : 0,
     fl: car.flameT > 0 ? 1 : 0,
+    al: busted ? 0 : 1,
     ti: CFG.timeIdx,
   };
 }
@@ -3625,7 +3910,7 @@ function mpApplyState(st) {
   }
   r.tx = st.x; r.ty = st.y; r.tz = st.z;
   r.tq.set(st.qx, st.qy, st.qz, st.qw);
-  r.vF = Number(st.vF) || 0; r.st = Number(st.st) || 0; r.brk = !!st.brk; r.fl = !!st.fl;
+  r.vF = Number(st.vF) || 0; r.st = Number(st.st) || 0; r.brk = !!st.brk; r.fl = !!st.fl; r.alive = st.al !== 0;
   r.lastSeen = performance.now();
 }
 function mpClose() {
@@ -3781,7 +4066,7 @@ function loopStep() {
   if (!paused) {
     if (started) updatePlayer(dt);
     updateTraffic(dt);
-    if (started) interactTraffic(dt);
+    if (started) { interactTraffic(dt); updateCops(dt); }
     updateCamera(dt);
     updateSpray(dt);
     if ((frameIdx & 3) === 0) updateLamps();
@@ -3857,6 +4142,7 @@ function loopStep() {
     buildWater();
     buildShowroomStage();
     spawnTraffic();
+    spawnCops();
     enterShowroom();
     fogMat.uniforms.fogBase.value = FOG_BASE;
     fogMat.uniforms.waterLevel.value = WATER;
