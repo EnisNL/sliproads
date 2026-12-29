@@ -1441,16 +1441,42 @@ function hasRail(i, s) {
 const TREE_GRID_N = 120;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
 function buildTrees() {
-  const parts = [colorize(new THREE.CylinderGeometry(0.2, 0.34, 2.2, 5).translate(0, 1.1, 0), 0x5c4028)];
-  for (const [r, h, y] of [[2.6, 3.4, 1.8], [1.9, 3.0, 3.4], [1.1, 2.5, 4.9]]) {
-    parts.push(colorize(new THREE.ConeGeometry(r, h, 5).translate(0, y + h / 2, 0), 0x1e5226));
-    const sh = h * 0.45;
-    parts.push(colorize(new THREE.ConeGeometry(r * 0.6, sh, 5).translate(0, y + h - sh / 2 + 0.05, 0), 0x2d6a32));
+  // 1. Realistic Broadleaf Canopy Tree (tapered trunk + 3 branches + 7 organic foliage clusters)
+  const oakParts = [
+    colorize(new THREE.CylinderGeometry(0.18, 0.36, 3.2, 6).translate(0, 1.6, 0), 0x4e3622),
+    colorize(new THREE.CylinderGeometry(0.10, 0.16, 1.9, 5).rotateZ(0.55).translate(-0.65, 3.1, 0.2), 0x4e3622),
+    colorize(new THREE.CylinderGeometry(0.10, 0.16, 1.8, 5).rotateZ(-0.50).translate(0.60, 3.0, -0.25), 0x4e3622),
+    colorize(new THREE.CylinderGeometry(0.09, 0.14, 1.7, 5).rotateX(0.48).translate(0.1, 3.2, 0.6), 0x4e3622),
+  ];
+  for (const [cx, cy, cz, rx, ry, rz, col] of [
+    [0.0,  4.8,  0.0, 2.1, 1.45, 2.0, 0x1b4d21],
+    [-1.2, 4.0,  0.4, 1.5, 1.15, 1.5, 0x28642b],
+    [1.2,  4.1, -0.4, 1.6, 1.20, 1.5, 0x225826],
+    [0.2,  4.2,  1.2, 1.4, 1.10, 1.4, 0x367d34],
+    [-0.3, 4.3, -1.2, 1.5, 1.15, 1.4, 0x1f5224],
+    [0.5,  5.5,  0.2, 1.3, 1.05, 1.3, 0x3a8536],
+    [-0.6, 5.2, -0.3, 1.2, 1.00, 1.2, 0x2c6e2e],
+  ]) {
+    oakParts.push(colorize(new THREE.IcosahedronGeometry(1, 1).scale(rx, ry, rz).translate(cx, cy, cz), col));
   }
-  const treeGeo = mergeGeometries(parts);
-  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, flatShading: true, envMapIntensity: 0.0 });
+  const treeGeo = mergeGeometries(oakParts);
+
+  // 2. Realistic Coastal Palm Tree (curved trunk + 7 arching palm fronds)
+  const palmParts = [];
+  for (let s = 0; s < 5; s++) {
+    palmParts.push(colorize(new THREE.CylinderGeometry(0.16 - s * 0.015, 0.20 - s * 0.015, 1.3, 6).rotateZ(s * 0.04).translate(s * 0.14, 0.65 + s * 1.22, 0), 0x6b4c2e));
+  }
+  for (let f = 0; f < 7; f++) {
+    const a = (f / 7) * Math.PI * 2;
+    const frond = new THREE.ConeGeometry(0.55, 2.8, 4).scale(1.0, 1.0, 0.18).rotateX(1.18).rotateY(a).translate(0.58 + Math.sin(a) * 1.15, 6.45, Math.cos(a) * 1.15);
+    palmParts.push(colorize(frond, f % 2 === 0 ? 0x246628 : 0x337c32));
+  }
+  const palmGeo = mergeGeometries(palmParts);
+
+  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.80, flatShading: false, envMapIntensity: 0.15 });
   const COUNT = 3400, CHUNKS = 12, CSZ = SIZE / CHUNKS;
   const buckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+  const pBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   let placed = 0, tries = 0;
   while (placed < COUNT && tries < 40000) {
@@ -1465,25 +1491,28 @@ function buildTrees() {
     if (h < WATER + 1.8) continue;
     const slope = (Math.abs(sampleTerrain(x + 3, z) - sampleTerrain(x - 3, z)) + Math.abs(sampleTerrain(x, z + 3) - sampleTerrain(x, z - 3))) / 6;
     if (slope > 0.75 || h > RY[i] + 320) continue;
-    const s = 0.7 + Math.random() * 0.9;
+    const s = 0.75 + Math.random() * 0.85;
     q.setFromAxisAngle(up, Math.random() * Math.PI * 2);
-    m4.compose(p.set(x, h - 0.3, z), q, sc.set(s, s * (0.85 + Math.random() * 0.45), s));
+    m4.compose(p.set(x, h - 0.3, z), q, sc.set(s, s * (0.85 + Math.random() * 0.4), s));
     const cx = clamp(Math.floor((x + HALF) / CSZ), 0, CHUNKS - 1);
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
-    buckets[cz * CHUNKS + cx].push(m4.clone());
+    if (h < WATER + 16 && Math.random() < 0.55) pBuckets[cz * CHUNKS + cx].push(m4.clone());
+    else buckets[cz * CHUNKS + cx].push(m4.clone());
     const gx = clamp(Math.floor((x + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
     const gz = clamp(Math.floor((z + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
     TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 0.42 * s });
     placed++;
   }
-  for (const b of buckets) {
-    if (!b.length) continue;
-    const im = new THREE.InstancedMesh(treeGeo, treeMat, b.length);
-    for (let k = 0; k < b.length; k++) im.setMatrixAt(k, b[k]);
-    im.computeBoundingSphere();
-    im.castShadow = false; im.receiveShadow = false;
-    im.matrixAutoUpdate = false; im.updateMatrix();
-    treesGroup.add(im);
+  for (const [arr, geo] of [[buckets, treeGeo], [pBuckets, palmGeo]]) {
+    for (const b of arr) {
+      if (!b.length) continue;
+      const im = new THREE.InstancedMesh(geo, treeMat, b.length);
+      for (let k = 0; k < b.length; k++) im.setMatrixAt(k, b[k]);
+      im.computeBoundingSphere();
+      im.castShadow = true; im.receiveShadow = true;
+      im.matrixAutoUpdate = false; im.updateMatrix();
+      treesGroup.add(im);
+    }
   }
   // 3D Grass Tufts along roadsides & grassy hills (chunked & frustum-culled)
   const tuftGeo = mergeGeometries([
