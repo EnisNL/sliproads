@@ -425,8 +425,9 @@
 <div id="score">
   <div id="scoreVal">0</div>
   <div id="comboRow"><span id="combo">x1</span><div id="comboBar"><div id="comboFill"></div></div></div>
-  <div id="troubleHud" style="display:none;margin-top:4px;font-size:11px;font-weight:900;letter-spacing:1.4px;color:#ff5a5a">TROUBLE · HITS <span id="troubleHits">0</span> / 2</div>
+  <div id="troubleHud" style="display:none;margin-top:4px;font-size:11px;font-weight:900;letter-spacing:1.4px;color:#ff5a5a">TROUBLE · HITS <span id="troubleHits">0</span> / 2 <span id="wantedStars" style="margin-left:8px;letter-spacing:2px;color:#fbbf24">☆☆☆☆☆</span></div>
 </div>
+<div id="troubleBanner" style="display:none;position:fixed;top:36%;left:50%;transform:translate(-50%,-50%);font-size:64px;font-weight:900;font-style:italic;letter-spacing:4px;text-shadow:0 4px 24px rgba(0,0,0,0.85);pointer-events:none;z-index:16"></div>
 <div id="popup"></div>
 
 <div id="mapWrap"><canvas id="minimap" width="196" height="196"></canvas></div>
@@ -2336,6 +2337,7 @@ const _X = new THREE.Vector3(), _Y = new THREE.Vector3(), _Z = new THREE.Vector3
 // =====================================================================================
 let gameMode = 'free'; // 'free' | 'trouble'
 let copHits = 0, busted = false, allBustedTimer = 0;
+let troubleCountdown = 0, troubleWarmup = 0, survivalTime = 0, wantedStars = 0, reinforceTimer = 0;
 const cops = [], copsGroup = new THREE.Group();
 scene.add(copsGroup);
 
@@ -2369,21 +2371,43 @@ function spawnCops() {
   }
   copsGroup.visible = false;
 }
+function addReinforcementCop() {
+  const types = ['sedan', 'suv', 'truck'];
+  const type = types[cops.length % types.length];
+  const mesh = makeCopCar(type);
+  copsGroup.add(mesh);
+  const fX = Math.sin(car.heading), fZ = Math.cos(car.heading), rX = -fZ, rZ = fX;
+  const side = (cops.length % 2 === 0 ? 1 : -1) * 8;
+  const x = car.x - fX * 220 + rX * side, z = car.z - fZ * 220 + rZ * side;
+  const y = groundHeight(x, z);
+  mesh.position.set(x, y, z);
+  mesh.rotation.set(0, car.heading, 0, 'YXZ');
+  cops.push({ type, mesh, x, y, z, h: car.heading, speed: 30, phase: cops.length * 1.7 });
+}
 function resetCops() {
+  while (cops.length > 3) {
+    const rem = cops.pop();
+    copsGroup.remove(rem.mesh);
+  }
   copHits = 0; busted = false; allBustedTimer = 0;
+  troubleCountdown = gameMode === 'trouble' ? 3.0 : 0;
+  troubleWarmup = gameMode === 'trouble' ? 5.0 : 0;
+  survivalTime = 0; wantedStars = 0; reinforceTimer = 0;
   $('troubleHits').textContent = '0';
+  $('wantedStars').textContent = '☆☆☆☆☆';
   $('troubleHud').style.display = gameMode === 'trouble' ? 'block' : 'none';
+  $('troubleBanner').style.display = 'none';
   copsGroup.visible = gameMode === 'trouble';
   if (gameMode !== 'trouble') return;
   const fX = Math.sin(car.heading), fZ = Math.cos(car.heading), rX = -fZ, rZ = fX;
-  const offsets = [[-45, -3.5], [-85, 3.5], [165, 0]];
+  const offsets = [[-150, -5], [-230, 5], [340, 0]];
   for (let k = 0; k < cops.length; k++) {
     const c = cops[k], [df, dr] = offsets[k];
     c.x = car.x + fX * df + rX * dr;
     c.z = car.z + fZ * df + rZ * dr;
     c.y = groundHeight(c.x, c.z);
     c.h = k === 2 ? car.heading + Math.PI : car.heading;
-    c.speed = 32;
+    c.speed = 26;
     c.mesh.position.set(c.x, c.y, c.z);
     c.mesh.rotation.set(0, c.h, 0, 'YXZ');
   }
@@ -2397,7 +2421,7 @@ function setGameMode(mode) {
   copsGroup.visible = gameMode === 'trouble' && started;
 }
 function updateCops(dt) {
-  if (gameMode !== 'trouble' || !started) { copsGroup.visible = false; return; }
+  if (gameMode !== 'trouble' || !started) { copsGroup.visible = false; $('troubleBanner').style.display = 'none'; return; }
   copsGroup.visible = true;
   if (allBustedTimer > 0) {
     allBustedTimer -= dt;
@@ -2409,6 +2433,67 @@ function updateCops(dt) {
     return;
   }
   const flash = Math.floor(simTime * 7.5) % 2 === 0;
+  for (let k = 0; k < cops.length; k++) {
+    const c = cops[k];
+    const isRed = (k % 2 === 0) ? flash : !flash;
+    c.mesh.userData.redMat.emissiveIntensity = isRed ? 12 : 0.4;
+    c.mesh.userData.bluMat.emissiveIntensity = isRed ? 0.4 : 12;
+    c.mesh.userData.copLight.color.setHex(isRed ? 0xff1a2b : 0x1e6bff);
+    c.mesh.userData.copLight.intensity = 60;
+  }
+  const banner = $('troubleBanner');
+  if (troubleCountdown > 0) {
+    troubleCountdown -= dt;
+    banner.style.display = 'block';
+    banner.style.color = '#fbbf24';
+    banner.textContent = troubleCountdown > 0 ? String(Math.ceil(troubleCountdown)) : 'GO!';
+    if (troubleCountdown <= 0) {
+      banner.style.color = '#5dffb0';
+      banner.textContent = 'GO!';
+      popup('5s WARMUP — DRIVE!', '#5dffb0');
+    }
+    return;
+  }
+  if (troubleWarmup > 0) {
+    troubleWarmup -= dt;
+    if (troubleWarmup > 4.1) {
+      banner.style.display = 'block';
+      banner.style.color = '#5dffb0';
+      banner.textContent = 'GO!';
+    } else if (troubleWarmup > 0) {
+      banner.style.display = 'block';
+      banner.style.fontSize = '24px';
+      banner.style.color = '#7dd3fc';
+      banner.textContent = 'WARMUP: ' + Math.ceil(troubleWarmup) + 's';
+    }
+    if (troubleWarmup <= 0) {
+      banner.style.display = 'none';
+      banner.style.fontSize = '64px';
+      popup('COPS ARE CHASING!', '#ff5a5a');
+    }
+    return;
+  }
+  banner.style.display = 'none';
+  banner.style.fontSize = '64px';
+
+  if (!busted) {
+    survivalTime += dt;
+    const newStars = Math.min(5, Math.floor(survivalTime / 30));
+    if (newStars > wantedStars) {
+      wantedStars = newStars;
+      $('wantedStars').textContent = '★'.repeat(wantedStars) + '☆'.repeat(5 - wantedStars);
+      popup('WANTED LEVEL ' + wantedStars + ' ★', '#fbbf24');
+    }
+    if (wantedStars === 5 && cops.length < 12) {
+      reinforceTimer += dt;
+      if (reinforceTimer >= 15.0) {
+        reinforceTimer = 0;
+        addReinforcementCop();
+        popup('REINFORCEMENTS! +1 COP', '#ff5a5a');
+      }
+    }
+  }
+
   // Choose nearest alive target (self or alive remote friends)
   const targets = [];
   if (!busted) targets.push({ x: car.x, z: car.z, self: true });
@@ -2417,11 +2502,6 @@ function updateCops(dt) {
   }
   for (let k = 0; k < cops.length; k++) {
     const c = cops[k];
-    const isRed = (k % 2 === 0) ? flash : !flash;
-    c.mesh.userData.redMat.emissiveIntensity = isRed ? 12 : 0.4;
-    c.mesh.userData.bluMat.emissiveIntensity = isRed ? 0.4 : 12;
-    c.mesh.userData.copLight.color.setHex(isRed ? 0xff1a2b : 0x1e6bff);
-    c.mesh.userData.copLight.intensity = 60;
     if (!targets.length) continue;
     let tgt = targets[0], bestD = 1e18;
     for (const tg of targets) {
@@ -2433,9 +2513,9 @@ function updateCops(dt) {
     let dh = desiredH - c.h;
     while (dh > Math.PI) dh -= Math.PI * 2;
     while (dh < -Math.PI) dh += Math.PI * 2;
-    c.h += clamp(dh, -1.7 * dt, 1.7 * dt);
-    const baseSp = c.type === 'sedan' ? 56 : (c.type === 'suv' ? 52 : 48);
-    const targetSp = clamp(baseSp + (dist - 35) * 0.25, 28, 78);
+    c.h += clamp(dh, -1.55 * dt, 1.55 * dt);
+    const baseSp = c.type === 'sedan' ? 38 : (c.type === 'suv' ? 35 : 32);
+    const targetSp = clamp(baseSp + (dist - 55) * 0.14 + wantedStars * 2.2, 24, 58);
     c.speed = lerp(c.speed, targetSp, 1 - Math.exp(-dt * 2.2));
     c.x += Math.sin(c.h) * c.speed * dt;
     c.z += Math.cos(c.h) * c.speed * dt;
@@ -2482,7 +2562,7 @@ function updateCops(dt) {
 }
 
 function updatePlayer(dt) {
-  if (busted) return;
+  if (busted || (gameMode === 'trouble' && troubleCountdown > 0)) return;
   const fX = Math.sin(car.heading), fZ = Math.cos(car.heading);
   const rX = -fZ, rZ = fX;
   let vF = car.vx * fX + car.vz * fZ, vR = car.vx * rX + car.vz * rZ;
@@ -3367,7 +3447,7 @@ function updateAudio() {
   audio.g.gain.setTargetAtTime(isMute ? 0 : 0.036 + car.throttle * 0.05, t, 0.08);
   audio.nf.frequency.setTargetAtTime(slip > 3 ? 1150 : 480, t, 0.08);
   audio.ng.gain.setTargetAtTime(isMute ? 0 : Math.min(0.14, speed * speed * 0.00003 + (slip > 3 ? 0.06 : 0)), t, 0.12);
-  if (gameMode === 'trouble' && !isMute && !busted && cops.length) {
+  if (gameMode === 'trouble' && !isMute && !busted && troubleCountdown <= 0 && troubleWarmup <= 0 && cops.length) {
     let minD = 1e9;
     for (const c of cops) minD = Math.min(minD, Math.hypot(c.x - car.x, c.z - car.z));
     audio.sr.frequency.setTargetAtTime(860 + 280 * Math.sin(simTime * 5.4), t, 0.03);
@@ -3739,6 +3819,7 @@ function goToMainMenu() {
   started = false;
   busted = false;
   copsGroup.visible = false;
+  $('troubleBanner').style.display = 'none';
   $('pauseModal').classList.remove('open');
   $('overlay').style.display = 'flex';
   enterShowroom();
