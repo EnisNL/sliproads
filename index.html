@@ -2995,15 +2995,11 @@ function updatePlayer(dt) {
 
   const gh = groundHeight(car.x, car.z);
   car.onRoad = gOnRoad;
-  car.y = car.onRoad ? gh : (gh > car.y ? lerp(car.y, gh, 1 - Math.exp(-dt * 30)) : lerp(car.y, gh, 1 - Math.exp(-dt * 18)));
+  car.y = lerp(car.y, gh, 1 - Math.exp(-dt * 24));
 
-  // Off-road dirt vibration & suspension shake (never triggers on asphalt)
-  const dirtJitter = (!car.onRoad && sp > 4.0) ? clamp(sp / 38, 0.08, 0.36) : 0;
-  if (dirtJitter > 0) shake = Math.max(shake, dirtJitter * 0.65);
-
-  // Terrain orientation + subtle suspension body roll & squat/dive pitch
-  const targetRoll = clamp(-car.yawRate * sp * 0.0022 - vR * 0.004, -0.065, 0.065) + (dirtJitter > 0 ? Math.sin(simTime * 34) * 0.022 * dirtJitter : 0);
-  const targetPitch = clamp(longAcc * 0.0018, -0.045, 0.04) + (dirtJitter > 0 ? Math.cos(simTime * 29) * 0.018 * dirtJitter : 0);
+  // Terrain orientation + subtle suspension body roll & squat/dive pitch (no vertical hopping)
+  const targetRoll = clamp(-car.yawRate * sp * 0.0022 - vR * 0.004, -0.065, 0.065);
+  const targetPitch = clamp(longAcc * 0.0018, -0.045, 0.04);
   car.roll = lerp(car.roll, targetRoll, 1 - Math.exp(-dt * 8));
   car.pitch = lerp(car.pitch, targetPitch, 1 - Math.exp(-dt * 8));
 
@@ -3017,7 +3013,7 @@ function updatePlayer(dt) {
   _susp.setFromEuler(_eu);
   _q.multiply(_susp);
   carMesh.quaternion.slerp(_q, 1 - Math.exp(-dt * 14));
-  carMesh.position.set(car.x, car.y + (dirtJitter > 0 ? Math.abs(Math.sin(simTime * 42)) * 0.055 * dirtJitter : 0), car.z);
+  carMesh.position.set(car.x, car.y, car.z);
 
   const ud = carMesh.userData;
   for (const w of ud.wheels) w.rotation.x += vF * dt / 0.36;
