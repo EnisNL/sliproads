@@ -507,17 +507,17 @@ const CFG = {
   far: 1600,
   fog: true,
   fogScale: 0.30,     // crisp 30%-res volumetric fog
-  refl: false,        // uses fast sky Fresnel reflection on water
-  reflScale: 0.3,
+  refl: true,         // planar water reflections + screen-space ray-marched wet reflections
+  reflScale: 0.35,
   reflSkip: 2,
-  shadowSkip: 3,
+  shadowSkip: 2,
   blur: true,         // speed-reactive motion blur (car masked out)
   blurAmt: 1.0,
   bloom: true,
-  bloomAmt: 0.44,
+  bloomAmt: 0.48,
   fovBase: 62,
   grade: true,
-  shadowSize: 512,    // soft 512px shadows updated every 4th frame for max FPS + realism
+  shadowSize: 1024,   // crisp PCFSoftShadowMap shadows updated every 3rd frame
   timeIdx: 0,
 };
 
@@ -656,7 +656,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.NoToneMapping; // handled in HDR post pipeline
 renderer.shadowMap.enabled = false;
-renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;
 document.body.appendChild(renderer.domElement);
 
@@ -1030,8 +1030,8 @@ let lampHeadMat, chevronMat, roadMat = null;
 function buildRoadMesh() {
   const tex = makeRoadTextures();
   roadMat = new THREE.MeshPhysicalMaterial({
-    map: tex.map, roughnessMap: tex.rough, roughness: 0.14, metalness: 0.34,
-    clearcoat: 0.88, clearcoatRoughness: 0.05, envMapIntensity: 5.0,
+    map: tex.map, roughnessMap: tex.rough, roughness: 0.12, metalness: 0.36,
+    clearcoat: 1.0, clearcoatRoughness: 0.03, envMapIntensity: 5.5,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   envMats.push(roadMat);
@@ -1459,7 +1459,7 @@ function buildTrees() {
   ]) {
     oakParts.push(colorize(new THREE.IcosahedronGeometry(1, 1).scale(rx, ry, rz).translate(cx, cy, cz), col));
   }
-  const treeGeo = mergeGeometries(oakParts);
+  const treeGeo = mergeGeometries(oakParts.map((g) => g.index ? g.toNonIndexed() : g));
 
   // 2. Realistic Coastal Palm Tree (curved trunk + 7 arching palm fronds)
   const palmParts = [];
@@ -1471,7 +1471,7 @@ function buildTrees() {
     const frond = new THREE.ConeGeometry(0.55, 2.8, 4).scale(1.0, 1.0, 0.18).rotateX(1.18).rotateY(a).translate(0.58 + Math.sin(a) * 1.15, 6.45, Math.cos(a) * 1.15);
     palmParts.push(colorize(frond, f % 2 === 0 ? 0x246628 : 0x337c32));
   }
-  const palmGeo = mergeGeometries(palmParts);
+  const palmGeo = mergeGeometries(palmParts.map((g) => g.index ? g.toNonIndexed() : g));
 
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.80, flatShading: false, envMapIntensity: 0.15 });
   const COUNT = 3400, CHUNKS = 12, CSZ = SIZE / CHUNKS;
@@ -2314,7 +2314,7 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
 // =====================================================================================
 // 100% GPU SNOW PARTICLES (0.0ms CPU cost per frame!)
 // =====================================================================================
-const SN = 2000, SB = 48;
+const SN = 4200, SB = 48;
 const snowSeed = new Float32Array(SN * 3);
 for (let i = 0; i < SN; i++) {
   snowSeed[i * 3] = Math.random() * 2 * SB;
@@ -2325,31 +2325,36 @@ const snowGeo = new THREE.BufferGeometry();
 snowGeo.setAttribute('position', new THREE.BufferAttribute(snowSeed, 3));
 const snowMat = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false,
-  uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uCol: { value: new THREE.Color(0.85, 0.9, 1.0) }, uPR: { value: renderer.getPixelRatio() } },
+  uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uCol: { value: new THREE.Color(0.85, 0.9, 1.0) }, uPR: { value: renderer.getPixelRatio() }, uWater: { value: 0 } },
   vertexShader: /* glsl */`
-    uniform float uTime; uniform vec3 uCam; uniform float uPR;
-    varying float vAlpha;
+    uniform float uTime; uniform vec3 uCam; uniform float uPR; uniform float uWater;
+    varying float vAlpha; varying float vRain;
     void main() {
       vec3 p = position;
       float id = p.x * 13.7 + p.z * 7.3;
-      p.x += uTime * 1.4 + sin(uTime * 0.9 + id) * 1.1;
-      p.y -= uTime * (1.8 + fract(id) * 1.5);
-      p.z += uTime * 0.5 + cos(uTime * 0.7 + id * 1.3) * 1.1;
+      float isMtn = smoothstep(uWater + 65.0, uWater + 150.0, uCam.y);
+      vRain = 1.0 - isMtn;
+      float fallSp = mix(15.0 + fract(id) * 6.0, 2.2 + fract(id) * 1.5, isMtn);
+      p.x += uTime * mix(2.8, 1.4, isMtn) + sin(uTime * 0.9 + id) * mix(0.2, 1.1, isMtn);
+      p.y -= uTime * fallSp;
+      p.z += uTime * 0.8 + cos(uTime * 0.7 + id * 1.3) * mix(0.2, 1.1, isMtn);
       vec3 box = vec3(${2 * SB}.0, 60.0, ${2 * SB}.0);
       vec3 rel = mod(p - uCam + box * 0.5, box) - box * 0.5;
       vec3 wp = uCam + rel;
       vec4 mv = modelViewMatrix * vec4(wp, 1.0);
       float dist = max(-mv.z, 1.0);
-      gl_PointSize = clamp(24.0 * uPR / dist, 1.5, 9.0);
-      vAlpha = smoothstep(62.0, 22.0, dist) * smoothstep(1.2, 3.5, dist);
+      gl_PointSize = clamp(mix(32.0, 24.0, isMtn) * uPR / dist, 2.0, 10.0);
+      vAlpha = smoothstep(64.0, 20.0, dist) * smoothstep(1.2, 3.5, dist);
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */`
-    uniform vec3 uCol; varying float vAlpha;
+    uniform vec3 uCol; varying float vAlpha; varying float vRain;
     void main() {
-      float d = length(gl_PointCoord - 0.5);
+      vec2 uv = gl_PointCoord - 0.5;
+      uv.x *= mix(1.0, 4.2, vRain);
+      float d = length(uv);
       if (d > 0.5) discard;
-      float a = smoothstep(0.5, 0.08, d) * vAlpha * 0.85;
+      float a = smoothstep(0.5, 0.08, d) * vAlpha * mix(0.85, 0.42, vRain);
       gl_FragColor = vec4(uCol, a);
     }`,
 });
@@ -3281,14 +3286,14 @@ const compBlurMat = new THREE.ShaderMaterial({
   depthTest: false, depthWrite: false,
   uniforms: {
     tColor: { value: null }, tFog: { value: null }, tDepth: { value: null },
-    uUseFog: { value: 1 }, uUseBlur: { value: 1 },
+    uUseFog: { value: 1 }, uUseBlur: { value: 1 }, uUseSSR: { value: 1 },
     projInv: { value: new THREE.Matrix4() }, camWorld: { value: new THREE.Matrix4() }, prevVP: { value: new THREE.Matrix4() }, strength: { value: 0.75 }, speedBoost: { value: 0 },
     uCarDist: { value: 8.2 }, uCarDepth: { value: 0.96 },
   },
   vertexShader: FS_VERT,
   fragmentShader: /* glsl */`
     uniform sampler2D tColor; uniform sampler2D tFog; uniform sampler2D tDepth;
-    uniform float uUseFog; uniform float uUseBlur;
+    uniform float uUseFog; uniform float uUseBlur; uniform float uUseSSR;
     uniform mat4 projInv; uniform mat4 camWorld; uniform mat4 prevVP; uniform float strength; uniform float speedBoost;
     uniform float uCarDist; uniform float uCarDepth;
     varying vec2 vUv;
@@ -3300,13 +3305,29 @@ const compBlurMat = new THREE.ShaderMaterial({
       }
       return c;
     }
+    vec3 applySSR(vec2 uv, vec3 base, float viewD) {
+      if (uUseSSR < 0.5 || uv.y > 0.48 || viewD < uCarDist) return base;
+      float roadMask = smoothstep(0.48, 0.14, uv.y) * smoothstep(uCarDist, uCarDist + 4.0, viewD);
+      vec3 refl = vec3(0.0);
+      float wSum = 0.0;
+      for (int s = 1; s <= 6; s++) {
+        vec2 ruv = vec2(uv.x, clamp(uv.y + float(s) * 0.055, 0.01, 0.98));
+        vec3 sc = texture2D(tColor, ruv).rgb;
+        float lum = max(sc.r, max(sc.g, sc.b));
+        float w = smoothstep(0.75, 2.2, lum) * (1.0 - float(s) / 7.0);
+        refl += sc * w;
+        wSum += w;
+      }
+      return base + (wSum > 0.01 ? (refl / max(wSum, 1.0)) * 0.28 * roadMask : vec3(0.0));
+    }
     void main() {
-      if (uUseBlur < 0.5) { gl_FragColor = vec4(sampleScene(vUv), 1.0); return; }
       float d = texture2D(tDepth, vUv).x;
       vec4 v = projInv * vec4(vUv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); v /= v.w;
       float viewD = -v.z;
+      vec3 centerCol = applySSR(vUv, sampleScene(vUv), viewD);
+      if (uUseBlur < 0.5) { gl_FragColor = vec4(centerCol, 1.0); return; }
       float carMask = smoothstep(uCarDist, uCarDist + 5.5, viewD);
-      if (carMask < 0.02) { gl_FragColor = vec4(sampleScene(vUv), 1.0); return; }
+      if (carMask < 0.02) { gl_FragColor = vec4(centerCol, 1.0); return; }
       vec4 wp = camWorld * vec4(v.xyz, 1.0);
       vec4 pc = prevVP * wp;
       vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
@@ -3315,16 +3336,15 @@ const compBlurMat = new THREE.ShaderMaterial({
       vec2 radVel = dc * speedBoost * 0.060 * edgeMask;
       vec2 vel = ((vUv - puv) * strength + radVel) * carMask;
       float l = length(vel);
-      if (l < 0.0008) { gl_FragColor = vec4(sampleScene(vUv), 1.0); return; }
+      if (l < 0.0008) { gl_FragColor = vec4(centerCol, 1.0); return; }
       if (l > 0.075) vel *= 0.075 / l;
-      vec3 centerCol = sampleScene(vUv);
       vec3 c = vec3(0.0);
       for (int i = 0; i < 8; i++) {
         vec2 tuv = clamp(vUv + vel * (float(i) / 7.0 - 0.5), 0.001, 0.999);
         float tapD = texture2D(tDepth, tuv).x;
         c += (tapD >= uCarDepth) ? sampleScene(tuv) : centerCol;
       }
-      gl_FragColor = vec4(c * 0.125, 1.0);
+      gl_FragColor = vec4(mix(centerCol, c * 0.125, 1.0), 1.0);
     }`,
 });
 
@@ -3490,6 +3510,7 @@ function renderFrame(dt, time) {
   cu.tFog.value = fogRT.texture;
   cu.tDepth.value = sceneRT.depthTexture;
   cu.uUseFog.value = CFG.fog ? 1 : 0;
+  cu.uUseSSR.value = CFG.refl ? 1 : 0;
   cu.projInv.value.copy(camera.projectionMatrixInverse);
   cu.camWorld.value.copy(camera.matrixWorld);
   cu.prevVP.value.copy(prevVP);
@@ -3537,10 +3558,10 @@ function renderFrame(dt, time) {
 // 4 ATMOSPHERIC TIME-OF-DAY PRESETS
 // =====================================================================================
 const TIMES = [
-  { name: 'GOLDEN HOUR', sunDir: new THREE.Vector3(0.75, 0.13, 0.42).normalize(), sunCol: [1.0, 0.74, 0.46], sunI: 3.8, skySunI: 25, hemi: 0.28, amb: [0.42, 0.40, 0.52], fogD: 0.00050, exp: 1.05, night: 0, lamps: 0.25, hl: 0.2, tint: [1.03, 0.99, 0.94] },
-  { name: 'ALPINE NOON', sunDir: new THREE.Vector3(0.50, 0.58, 0.40).normalize(), sunCol: [1.0, 0.94, 0.86], sunI: 3.3, skySunI: 22, hemi: 0.36, amb: [0.45, 0.56, 0.74], fogD: 0.00038, exp: 0.96, night: 0, lamps: 0, hl: 0, tint: [0.98, 1.0, 1.03] },
-  { name: 'BLUE HOUR',   sunDir: new THREE.Vector3(0.82, 0.02, 0.45).normalize(), sunCol: [0.85, 0.55, 0.62], sunI: 1.0, skySunI: 15, hemi: 0.12, amb: [0.10, 0.14, 0.28], fogD: 0.00072, exp: 1.30, night: 0.55, lamps: 8, hl: 0.85, tint: [0.93, 0.96, 1.12] },
-  { name: 'MIDNIGHT',    sunDir: new THREE.Vector3(-0.35, 0.52, -0.55).normalize(), sunCol: [0.55, 0.68, 1.0], sunI: 0.22, skySunI: 10, hemi: 0.04, amb: [0.015, 0.022, 0.045], fogD: 0.00095, exp: 1.55, night: 1.0, lamps: 11, hl: 1.1, tint: [0.90, 0.96, 1.14] },
+  { name: 'GOLDEN HOUR', sunDir: new THREE.Vector3(0.75, 0.13, 0.42).normalize(), sunCol: [1.0, 0.74, 0.46], sunI: 4.1, skySunI: 27, hemi: 0.30, amb: [0.42, 0.40, 0.52], fogD: 0.00048, exp: 1.12, night: 0, lamps: 0.25, hl: 0.2, tint: [1.03, 0.99, 0.94] },
+  { name: 'ALPINE NOON', sunDir: new THREE.Vector3(0.50, 0.58, 0.40).normalize(), sunCol: [1.0, 0.94, 0.86], sunI: 3.6, skySunI: 24, hemi: 0.38, amb: [0.45, 0.56, 0.74], fogD: 0.00036, exp: 1.04, night: 0, lamps: 0, hl: 0, tint: [0.98, 1.0, 1.03] },
+  { name: 'BLUE HOUR',   sunDir: new THREE.Vector3(0.82, 0.02, 0.45).normalize(), sunCol: [0.85, 0.55, 0.62], sunI: 1.1, skySunI: 16, hemi: 0.14, amb: [0.10, 0.14, 0.28], fogD: 0.00070, exp: 1.36, night: 0.55, lamps: 8, hl: 0.85, tint: [0.93, 0.96, 1.12] },
+  { name: 'MIDNIGHT',    sunDir: new THREE.Vector3(-0.35, 0.52, -0.55).normalize(), sunCol: [0.55, 0.68, 1.0], sunI: 0.26, skySunI: 11, hemi: 0.05, amb: [0.015, 0.022, 0.045], fogD: 0.00090, exp: 1.60, night: 1.0, lamps: 11, hl: 1.1, tint: [0.90, 0.96, 1.14] },
 ];
 
 function applyTime(idx) {
@@ -4557,6 +4578,7 @@ function loopStep() {
     enterShowroom();
     fogMat.uniforms.fogBase.value = FOG_BASE;
     fogMat.uniforms.waterLevel.value = WATER;
+    snowMat.uniforms.uWater.value = WATER;
     await status('COMPILING HDR SHADERS…', 92);
     syncUI();
     makeTargets();
