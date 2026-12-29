@@ -779,10 +779,25 @@ scene.add(sun, sun.target);
 // WORLD DATA & SPATIAL INDEX
 // =====================================================================================
 const SIZE = 22400, SEG = 320, CELLSZ = SIZE / SEG, HALF = SIZE / 2, ROW = SEG + 1;
-const ROAD_W = 19, SPLIT_W = 13.5;
+const ROAD_W = 13.5, SPLIT_W = 13.5;
 let M, SP, RX, RZ, RY, TX, TZ, NX, NZ, WATER = 0, FOG_BASE = 0;
+let BRIDGE_I = 0;
+const BRIDGE_HALF = 44;
 let BRANCHES = [];
 let HM;
+function roadWidthAt(i) {
+  if (!M) return ROAD_W;
+  const t = i / M;
+  let w = ROAD_W;
+  for (const [c, span, extra] of [[0.08, 0.04, 8.5], [0.36, 0.045, 9.0], [0.68, 0.04, 8.5]]) {
+    const d = Math.abs(t - c);
+    if (d < span) w = Math.max(w, ROAD_W + extra * smooth(1 - d / span));
+  }
+  return w;
+}
+function isBridgeIdx(i) {
+  return M > 0 && Math.abs(i - BRIDGE_I) <= BRIDGE_HALF;
+}
 const GCELL = 100;
 const gkey = (cx, cz) => cx * 100000 + cz;
 function makeIndex(xs, zs) {
@@ -810,7 +825,7 @@ let ROAD_IDX, RIVER_IDX;
 const nearestRoad = (x, z, cells) => nearestIn(ROAD_IDX, x, z, cells);
 function nearestAnyRoad(x, z, cells) {
   let best = nearestIn(ROAD_IDX, x, z, cells);
-  let bestObj = best ? { i: best.i, d: best.d, w: ROAD_W, rx: RX, ry: RY, rz: RZ, tx: TX, tz: TZ, nx: NX, nz: NZ, m: M } : null;
+  let bestObj = best ? { i: best.i, d: best.d, w: roadWidthAt(best.i), rx: RX, ry: RY, rz: RZ, tx: TX, tz: TZ, nx: NX, nz: NZ, m: M } : null;
   for (let b = 0; b < BRANCHES.length; b++) {
     const br = BRANCHES[b], nb = nearestIn(br.IDX, x, z, cells);
     if (nb && (!bestObj || nb.d < bestObj.d)) {
@@ -886,11 +901,30 @@ function buildRoad() {
     for (let i = M - 1; i >= 0; i--) { const j = (i - 1 + M) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
   }
   RY = blur(blur(ry, 8), 8);
+  let mn = Infinity, avg = 0;
+  for (let i = 0; i < M; i++) { mn = Math.min(mn, RY[i]); avg += RY[i] / M; }
+  WATER = mn - 7;
+  FOG_BASE = avg;
+
+  // Elevate a scenic Alpine Bridge span above the river valley
+  BRIDGE_I = Math.floor(M * 0.13);
+  const deckBase = Math.max(RY[BRIDGE_I], WATER + 18);
+  for (let k = -BRIDGE_HALF - 32; k <= BRIDGE_HALF + 32; k++) {
+    const idx = ((BRIDGE_I + k) % M + M) % M;
+    const ak = Math.abs(k);
+    if (ak <= BRIDGE_HALF) {
+      const arch = 4.5 * Math.cos((k / BRIDGE_HALF) * Math.PI * 0.5);
+      RY[idx] = deckBase + arch;
+    } else {
+      const f = smooth(1 - (ak - BRIDGE_HALF) / 32);
+      RY[idx] = lerp(RY[idx], deckBase, f);
+    }
+  }
   ROAD_IDX = makeIndex(RX, RZ);
 
-  // Build 3 two-lane mountain-pass road splits (shortcuts across the giant loop)
+  // Build 2 clean 2-lane mountain-pass road splits (terrain-hugging with smooth endpoints)
   BRANCHES = [];
-  const splits = [[0.04, 0.44], [0.22, 0.72], [0.56, 0.90]];
+  const splits = [[0.20, 0.50], [0.60, 0.90]];
   for (let sIdx = 0; sIdx < splits.length; sIdx++) {
     const i0 = Math.floor(splits[sIdx][0] * M), i1 = Math.floor(splits[sIdx][1] * M);
     const bCtrl = [];
@@ -900,20 +934,30 @@ function buildRoad() {
     for (let k = 0; k <= 8; k++) {
       const f = k / 8;
       const pt = new THREE.Vector3().lerpVectors(p0, p1, f);
-      const sway = Math.sin(f * Math.PI) * (sIdx % 2 === 0 ? 520 : -520) + Math.sin(f * Math.PI * 2) * 260;
+      const sway = Math.sin(f * Math.PI) * (sIdx % 2 === 0 ? 480 : -480);
       if (k > 0 && k < 8) pt.addScaledVector(perp, sway);
       bCtrl.push(pt);
     }
     const bCurve = new THREE.CatmullRomCurve3(bCtrl, false, 'centripetal');
     const bLen = bCurve.getLength(), bM = Math.max(40, Math.round(bLen / 3.0));
     const bPts = bCurve.getSpacedPoints(bM - 1);
-    const bRX = new Float32Array(bM), bRZ = new Float32Array(bM), bRY = new Float32Array(bM);
+    const bRX = new Float32Array(bM), bRZ = new Float32Array(bM);
+    let bRY = new Float32Array(bM);
     const bTX = new Float32Array(bM), bTZ = new Float32Array(bM), bNX = new Float32Array(bM), bNZ = new Float32Array(bM);
     for (let i = 0; i < bM; i++) {
       bRX[i] = bPts[i].x; bRZ[i] = bPts[i].z;
       const f = i / (bM - 1);
-      bRY[i] = lerp(RY[i0], RY[i1], f) + Math.sin(f * Math.PI) * 55;
+      const endBlend = smooth(Math.min(f * 6, (1 - f) * 6));
+      const endH = lerp(RY[i0], RY[i1], f);
+      const mH = mountain(bRX[i], bRZ[i]) * 0.94 + 26;
+      bRY[i] = lerp(endH, Math.max(mH, WATER + 5), endBlend);
     }
+    const bMaxD = 0.16 * SP;
+    for (let p = 0; p < 4; p++) {
+      for (let i = 1; i < bM - 1; i++) bRY[i] = clamp(bRY[i], bRY[i - 1] - bMaxD, bRY[i - 1] + bMaxD);
+      for (let i = bM - 2; i >= 1; i--) bRY[i] = clamp(bRY[i], bRY[i + 1] - bMaxD, bRY[i + 1] + bMaxD);
+    }
+    bRY[0] = RY[i0]; bRY[bM - 1] = RY[i1];
     for (let i = 0; i < bM; i++) {
       const a = Math.min(bM - 1, i + 1), b = Math.max(0, i - 1);
       const tx = bRX[a] - bRX[b], tz = bRZ[a] - bRZ[b], l = Math.hypot(tx, tz) || 1;
@@ -921,15 +965,16 @@ function buildRoad() {
     }
     BRANCHES.push({ RX: bRX, RY: bRY, RZ: bRZ, TX: bTX, TZ: bTZ, NX: bNX, NZ: bNZ, M: bM, W: SPLIT_W, i0, i1, IDX: makeIndex(bRX, bRZ) });
   }
-
-  let mn = Infinity, avg = 0;
-  for (let i = 0; i < M; i++) { mn = Math.min(mn, RY[i]); avg += RY[i] / M; }
-  WATER = mn - 7;
-  FOG_BASE = avg;
 }
 
 function buildRivers() {
   const xs = [], zs = [];
+  // Dedicated glacial river flowing directly beneath the Alpine Bridge
+  for (let t = -900; t <= 900; t += 12) {
+    const sway = Math.sin(t * 0.008) * 35;
+    xs.push(RX[BRIDGE_I] + NX[BRIDGE_I] * t + TX[BRIDGE_I] * sway);
+    zs.push(RZ[BRIDGE_I] + NZ[BRIDGE_I] * t + TZ[BRIDGE_I] * sway);
+  }
   for (let r = 0; r < 4; r++) {
     const a0 = r * 1.6 + 0.4;
     let x = Math.cos(a0) * 10500, z = Math.sin(a0) * 10500;
@@ -1013,14 +1058,15 @@ function buildRoadMesh() {
     const skPos = [], skIdx = [];
     let skOff = 0;
     for (let k = k0; k <= k1; k++) {
-      const i = k % M, w = ROAD_W / 2;
+      const i = k % M, w = roadWidthAt(i) / 2;
       pos.push(RX[i] - NX[i] * w, RY[i] + 0.03, RZ[i] - NZ[i] * w, RX[i] + NX[i] * w, RY[i] + 0.03, RZ[i] + NZ[i] * w);
       const v = k * SP / 40;
       uv.push(0, v, 1, v);
       if (k < k1) { const a = (k - k0) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
       for (const s of [-1, 1]) {
         const wIn = w * s, wOut = (w + 1.6) * s;
-        skPos.push(RX[i] + NX[i] * wIn, RY[i] + 0.02, RZ[i] + NZ[i] * wIn, RX[i] + NX[i] * wOut, RY[i] - 1.6, RZ[i] + NZ[i] * wOut);
+        const dropY = isBridgeIdx(i) ? RY[i] - 1.3 : RY[i] - 1.6;
+        skPos.push(RX[i] + NX[i] * wIn, RY[i] + 0.02, RZ[i] + NZ[i] * wIn, RX[i] + NX[i] * wOut, dropY, RZ[i] + NZ[i] * wOut);
       }
       if (k < k1) {
         const bL = skOff, bR = skOff + 2;
@@ -1074,7 +1120,7 @@ function buildRoadMesh() {
           continue;
         }
         if (runStart < 0) { runStart = rOff; runCount = 0; }
-        const off = (ROAD_W / 2 + 0.85) * s;
+        const off = (roadWidthAt(i) / 2 + 0.85) * s;
         const x = RX[i] + NX[i] * off, z = RZ[i] + NZ[i] * off, y = RY[i];
         railPos.push(x, y + 0.48, z, x, y + 0.86, z);
         rOff += 2; runCount++;
@@ -1099,15 +1145,28 @@ function buildRoadMesh() {
     scene.add(railMesh);
   }
 
-  // Build 2-lane mountain-pass road splits
+  // Build 2-lane mountain-pass road splits (inset endpoints to avoid Z-fighting + side skirts)
   for (const br of BRANCHES) {
     const bPos = [], bUv = [], bIdx = [];
-    for (let k = 0; k < br.M; k++) {
+    const bSkPos = [], bSkIdx = [];
+    let bSkOff = 0;
+    const kStart = 3, kEnd = br.M - 4;
+    for (let k = kStart; k <= kEnd; k++) {
       const w = br.W / 2;
-      bPos.push(br.RX[k] - br.NX[k] * w, br.RY[k] + 0.03, br.RZ[k] - br.NZ[k] * w, br.RX[k] + br.NX[k] * w, br.RY[k] + 0.03, br.RZ[k] + br.NZ[k] * w);
+      bPos.push(br.RX[k] - br.NX[k] * w, br.RY[k] + 0.025, br.RZ[k] - br.NZ[k] * w, br.RX[k] + br.NX[k] * w, br.RY[k] + 0.025, br.RZ[k] + br.NZ[k] * w);
       const v = k * SP / 40;
       bUv.push(0, v, 1, v);
-      if (k < br.M - 1) { const a = k * 2; bIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      if (k < kEnd) { const a = (k - kStart) * 2; bIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      for (const s of [-1, 1]) {
+        const wIn = w * s, wOut = (w + 1.8) * s;
+        bSkPos.push(br.RX[k] + br.NX[k] * wIn, br.RY[k] + 0.01, br.RZ[k] + br.NZ[k] * wIn, br.RX[k] + br.NX[k] * wOut, br.RY[k] - 1.8, br.RZ[k] + br.NZ[k] * wOut);
+      }
+      if (k < kEnd) {
+        const bL = bSkOff, bR = bSkOff + 2;
+        bSkIdx.push(bL, bL + 4, bL + 1, bL + 1, bL + 4, bL + 5);
+        bSkIdx.push(bR, bR + 1, bR + 4, bR + 1, bR + 5, bR + 4);
+      }
+      bSkOff += 4;
     }
     const bg = new THREE.BufferGeometry();
     bg.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
@@ -1115,6 +1174,23 @@ function buildRoadMesh() {
     bg.setIndex(bIdx); bg.computeVertexNormals(); bg.computeBoundingSphere();
     const bm = new THREE.Mesh(bg, roadMat); bm.receiveShadow = true; bm.matrixAutoUpdate = false; bm.updateMatrix();
     scene.add(bm);
+    const bsg = new THREE.BufferGeometry();
+    bsg.setAttribute('position', new THREE.Float32BufferAttribute(bSkPos, 3));
+    bsg.setIndex(bSkIdx); bsg.computeVertexNormals(); bsg.computeBoundingSphere();
+    const bsm = new THREE.Mesh(bsg, skirtMat); bsm.matrixAutoUpdate = false; bsm.updateMatrix();
+    scene.add(bsm);
+  }
+
+  // Bridge concrete underside + support piers into the river beneath
+  const pierMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.85, metalness: 0.15 });
+  for (let k = -BRIDGE_HALF + 8; k <= BRIDGE_HALF - 8; k += 16) {
+    const idx = ((BRIDGE_I + k) % M + M) % M;
+    const deckY = RY[idx], pierH = Math.max(8, deckY - (WATER - 8));
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(roadWidthAt(idx) + 1.2, pierH, 2.2), pierMat);
+    pier.position.set(RX[idx], deckY - pierH / 2 - 0.8, RZ[idx]);
+    pier.rotation.y = Math.atan2(TX[idx], TZ[idx]);
+    pier.matrixAutoUpdate = false; pier.updateMatrix();
+    scene.add(pier);
   }
 
   // Retro-reflective road delineator poles (emissive amber/red reflectors)
@@ -1123,7 +1199,7 @@ function buildRoadMesh() {
   const poles = new THREE.InstancedMesh(poleGeo, chevronMat, Math.ceil(M / 20) * 2 + 2);
   const m4 = new THREE.Matrix4(); let pc = 0;
   for (let i = 0; i < M; i += 20) for (const s of [-1, 1]) {
-    m4.makeTranslation(RX[i] + NX[i] * (ROAD_W / 2 + 1.15) * s, RY[i] - 0.1, RZ[i] + NZ[i] * (ROAD_W / 2 + 1.15) * s);
+    m4.makeTranslation(RX[i] + NX[i] * (roadWidthAt(i) / 2 + 1.15) * s, RY[i] - 0.1, RZ[i] + NZ[i] * (roadWidthAt(i) / 2 + 1.15) * s);
     poles.setMatrixAt(pc++, m4);
   }
   poles.count = pc; poles.frustumCulled = false;
@@ -1227,18 +1303,22 @@ function finishTerrain({ geo, raw, pre }) {
   const pos = geo.attributes.position;
   HM = new Float32Array(pos.count);
   const ero = new Float32Array(pos.count);
-  const flat = ROAD_W / 2 + 26;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     ero[i] = (raw[i] - pre[i]) * CELLSZ;
     let h = raw[i] * CELLSZ, dRoad = 1e9;
     const nr = nearestAnyRoad(x, z, 2);
-    if (nr) { dRoad = nr.d; h = lerp(nr.ry[nr.i] - 0.75, h, smooth((dRoad - flat) / 145)); }
+    const onBridgeSpan = nr && !nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF - 4;
+    if (nr && !onBridgeSpan) {
+      dRoad = nr.d;
+      const flat = nr.w / 2 + 24;
+      h = lerp(nr.ry[nr.i] - 0.85, h, smooth((dRoad - flat) / 145));
+    }
     const rn = nearestIn(RIVER_IDX, x, z, 1);
     if (rn) {
-      const rw = 22 + 10 * noise2(rn.i * 0.01, 5.5);
-      const carved = lerp(WATER - 6.5, h, smooth((rn.d - rw) / 68));
-      const keep = smooth((dRoad - (flat + 6)) / 25);
+      const rw = 26 + 10 * noise2(rn.i * 0.01, 5.5);
+      const carved = lerp(WATER - 7.5, h, smooth((rn.d - rw) / 68));
+      const keep = onBridgeSpan ? 1.0 : smooth((dRoad - (ROAD_W / 2 + 30)) / 25);
       h = lerp(h, Math.min(h, carved), keep);
     }
     HM[i] = h; pos.setY(i, h);
@@ -1295,6 +1375,7 @@ function colorize(g, hex) {
 const treesGroup = new THREE.Group();
 scene.add(treesGroup);
 function hasRail(i, s) {
+  if (isBridgeIdx(i)) return true;
   for (const br of BRANCHES) {
     if (Math.abs(i - br.i0) < 22 || Math.abs(i - br.i1) < 22) return false;
   }
@@ -2729,12 +2810,13 @@ function updatePlayer(dt) {
 
   // Guardrail (siderail) real hitbox
   const nrRail = nearestRoad(car.x, car.z, 2);
-  if (nrRail && nrRail.d < ROAD_W / 2 + 1.45) {
+  const rwRail = nrRail ? roadWidthAt(nrRail.i) : ROAD_W;
+  if (nrRail && nrRail.d < rwRail / 2 + 1.45) {
     const ri = nrRail.i;
     const lat = (car.x - RX[ri]) * NX[ri] + (car.z - RZ[ri]) * NZ[ri];
     const side = lat >= 0 ? 1 : -1;
-    const limit = ROAD_W / 2 - 0.15;
-    if (hasRail(ri, side) && Math.abs(lat) > limit && Math.abs(lat) < ROAD_W / 2 + 1.45) {
+    const limit = rwRail / 2 - 0.15;
+    if (hasRail(ri, side) && Math.abs(lat) > limit && Math.abs(lat) < rwRail / 2 + 1.45) {
       const push = (Math.abs(lat) - limit) * side;
       car.x -= NX[ri] * push;
       car.z -= NZ[ri] * push;
