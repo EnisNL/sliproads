@@ -588,30 +588,25 @@ function erosionFbm(x, y) {
   return sum;
 }
 function mountain(x, z) {
-  // GTA 6 Leonida Island silhouette (N-S elongated island + Northeast Lake + South Keys)
-  const nx = x / 6600, nz = z / 10200;
-  const warp = fbm(x * 0.00018 + 2.1, z * 0.00018 - 1.4, 3) * 0.24;
-  const dist = Math.hypot(nx * (1 + warp), nz * (1 - warp * 0.6));
-  const land = 1.0 - smooth((dist - 0.78) / 0.32);
-  // Northeast Leonard County inland lake
-  const lakeD = Math.hypot((x - 2400) / 1850, (z + 3600) / 1700);
-  const lakeCut = 1.0 - smooth((lakeD - 0.72) / 0.35);
-  // Southern Mariana Keys island chain
-  const keyD = Math.hypot((x + 1800) / 3600, (z - 11800) / 2100);
-  const keys = (1.0 - smooth((keyD - 0.55) / 0.4)) * (0.5 + 0.5 * fbm(x * 0.0008, z * 0.0008, 2));
-  // Rolling tropical hills + 4 tall northern mountain peaks (Lummox / North side)
-  const hills = ridged(x * 0.00028 + 5, z * 0.00028 - 3) * 85 * (z < -2000 ? 1.1 : (x < -1500 ? 0.85 : 0.32));
+  // Island silhouette + 4 tall snow-capped northern mountains
+  const nx = x / 4600, nz = z / 6200;
+  const warp = fbm(x * 0.00028 + 2.1, z * 0.00028 - 1.4, 3) * 0.22;
+  const dist = Math.hypot(nx * (1 + warp), nz * (1 - warp * 0.5));
+  const land = 1.0 - smooth((dist - 0.78) / 0.30);
+  const lakeD = Math.hypot((x - 1400) / 1100, (z + 1800) / 1000);
+  const lakeCut = 1.0 - smooth((lakeD - 0.70) / 0.35);
+  const hills = ridged(x * 0.00045 + 5, z * 0.00045 - 3) * 75 * (z < -1200 ? 1.1 : 0.5);
   let peaks4 = 0;
-  for (const [px, pz, ph, pr] of [[-3800, -7600, 320, 1500], [-1300, -8800, 360, 1550], [1500, -8600, 340, 1550], [3900, -7200, 310, 1450]]) {
+  for (const [px, pz, ph, pr] of [[-2300, -4000, 270, 980], [-800, -4600, 310, 1020], [950, -4500, 290, 1020], [2400, -3800, 260, 960]]) {
     const pd = Math.hypot(x - px, z - pz) / pr;
     if (pd < 1.35) {
       const m = 1.0 - smooth((pd - 0.15) / 1.2);
-      peaks4 += ph * m * (0.78 + 0.32 * ridged(x * 0.0006 + px, z * 0.0006 + pz));
+      peaks4 += ph * m * (0.78 + 0.32 * ridged(x * 0.0009 + px, z * 0.0009 + pz));
     }
   }
-  const detail = fbm(x * 0.0012, z * 0.0012, 3) * 18;
-  const baseH = (land * 22 + keys * 16 + hills * land + peaks4 + detail * land) - lakeCut * 48;
-  return lerp(-55, baseH, Math.max(land, keys));
+  const detail = fbm(x * 0.0018, z * 0.0018, 3) * 14;
+  const baseH = (land * 20 + hills * land + peaks4 + detail * land) - lakeCut * 45;
+  return lerp(-50, baseH, land);
 }
 // Hydraulic droplet erosion
 function erodeGrid(H, N, drops) {
@@ -795,22 +790,15 @@ scene.add(sun, sun.target);
 // =====================================================================================
 // WORLD DATA & SPATIAL INDEX
 // =====================================================================================
-const SIZE = 54000, SEG = 360, CELLSZ = SIZE / SEG, HALF = SIZE / 2, ROW = SEG + 1;
+const SIZE = 16000, SEG = 384, CELLSZ = SIZE / SEG, HALF = SIZE / 2, ROW = SEG + 1;
 const ROAD_W = 13.5, SPLIT_W = 13.5;
 let M, SP, RX, RZ, RY, TX, TZ, NX, NZ, WATER = 0, FOG_BASE = 0;
 let BRIDGE_I = 0;
-const BRIDGE_HALF = 44;
+const BRIDGE_HALF = 32;
 let BRANCHES = [];
 let HM;
 function roadWidthAt(i) {
-  if (!M) return ROAD_W;
-  const t = i / M;
-  // East-Coast Vice-Dale / Leonard 4-lane expressway (24m); 2-lane (13.5m) elsewhere
-  if (t >= 0.14 && t <= 0.42) {
-    const edge = Math.min((t - 0.14) / 0.025, (0.42 - t) / 0.025, 1.0);
-    return ROAD_W + 10.5 * smooth(edge);
-  }
-  return ROAD_W;
+  return ROAD_W; // Always clean 2-lane road everywhere
 }
 function isBridgeIdx(i) {
   return M > 0 && Math.abs(i - BRIDGE_I) <= BRIDGE_HALF;
@@ -880,29 +868,28 @@ function groundHeight(x, z) {
 // ROAD, RIVERS, BRIDGES, GUARDRAILS, STREETLAMPS
 // =====================================================================================
 function buildRoad() {
-  // GTA 6 Leonida outer loop weaving around the 4 northern mountain peaks + Keys bridge
+  // Simple 2-lane loop packed with continuous turns, S-bends, and mountain switchbacks
   const wp = [
-    [-4600, -6400], [-5200, -8400], [-3000, -9600], [-2100, -7600],
-    [-1000, -10400], [600, -8200], [1800, -10300], [3400, -9200],
-    [5200, -7600], [5100, -5200], [5700, -1800],
-    [5900, 1800], [5200, 5400], [3400, 8200], [1200, 10800],
-    [-1600, 12200], [-4200, 11400], [-5200, 8200], [-5600, 4400],
-    [-6000, 600], [-5600, -3200],
+    [-2600, -3400], [-3000, -4700], [-1800, -5300], [-1200, -4100],
+    [-500, -5600], [500, -4200], [1200, -5500], [2300, -4800],
+    [3200, -3800], [3600, -1400], [3700, 1400], [3200, 3800],
+    [1800, 5600], [-400, 6200], [-2400, 5400], [-3500, 3200],
+    [-3800, 600], [-3500, -1800],
   ];
   const baseCurve = new THREE.CatmullRomCurve3(wp.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
-  const NC = 110, ctrl = [];
+  const NC = 96, ctrl = [];
   for (let k = 0; k < NC; k++) {
     const t = k / NC;
     const pt = baseCurve.getPointAt(t);
     const tan = baseCurve.getTangentAt(t);
     const nx = -tan.z, nz = tan.x;
-    const bridgeMask = Math.abs(t - 0.43) < 0.06 ? 0.12 : 1.0;
-    const wiggle = (Math.sin(k * 1.45) * 680 + Math.cos(k * 2.3) * 380 + noise2(k * 0.75, 3.1) * 580) * bridgeMask;
+    const bridgeMask = Math.abs(t - 0.56) < 0.05 ? 0.1 : 1.0;
+    const wiggle = (Math.sin(k * 1.45) * 440 + Math.cos(k * 2.35) * 260 + noise2(k * 0.8, 3.1) * 320) * bridgeMask;
     ctrl.push(new THREE.Vector3(pt.x + nx * wiggle, 0, pt.z + nz * wiggle));
   }
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
   const len = curve.getLength();
-  M = Math.round(len / 4.0); SP = len / M;
+  M = Math.round(len / 3.0); SP = len / M;
   const pts = curve.getSpacedPoints(M);
   RX = new Float32Array(M); RZ = new Float32Array(M);
   TX = new Float32Array(M); TZ = new Float32Array(M); NX = new Float32Array(M); NZ = new Float32Array(M);
@@ -925,7 +912,7 @@ function buildRoad() {
     ry[i] = Math.max(mh * 0.65 + 6, WATER + 5.5);
   }
   for (let p = 0; p < 2; p++) ry = blur(ry, 24);
-  const maxD = 0.095 * SP;
+  const maxD = 0.08 * SP;
   for (let p = 0; p < 6; p++) {
     for (let i = 0; i < M; i++) { const j = (i + 1) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
     for (let i = M - 1; i >= 0; i--) { const j = (i - 1 + M) % M; ry[j] = clamp(ry[j], ry[i] - maxD, ry[i] + maxD); }
@@ -935,8 +922,8 @@ function buildRoad() {
   for (let i = 0; i < M; i++) avg += RY[i] / M;
   FOG_BASE = avg;
 
-  // South Keys Ocean Suspension Bridge
-  BRIDGE_I = Math.floor(M * 0.43);
+  // Red Suspension Bridge over southern water channel
+  BRIDGE_I = Math.floor(M * 0.56);
   const deckBase = WATER + 18;
   for (let k = -BRIDGE_HALF - 32; k <= BRIDGE_HALF + 32; k++) {
     const idx = ((BRIDGE_I + k) % M + M) % M;
@@ -963,11 +950,11 @@ function buildRivers() {
     xs.push(RX[BRIDGE_I] + NX[BRIDGE_I] * t + TX[BRIDGE_I] * sway);
     zs.push(RZ[BRIDGE_I] + NZ[BRIDGE_I] * t + TZ[BRIDGE_I] * sway);
   }
-  for (let r = 0; r < 5; r++) {
-    const a0 = r * 1.25 + 0.4;
-    let x = Math.cos(a0) * 24000, z = Math.sin(a0) * 24000;
+  for (let r = 0; r < 4; r++) {
+    const a0 = r * 1.6 + 0.4;
+    let x = Math.cos(a0) * 7200, z = Math.sin(a0) * 7200;
     let hd = a0 + Math.PI + noise2(r * 3.1, 1.7) * 0.5;
-    for (let k = 0; k < 3200; k++) {
+    for (let k = 0; k < 1400; k++) {
       hd += noise2(r * 7.3 + k * 0.015, 3.3) * 0.09;
       x += Math.cos(hd) * 12; z += Math.sin(hd) * 12;
       if (Math.abs(x) > HALF - 20 || Math.abs(z) > HALF - 20) { if (k > 60) break; continue; }
@@ -1380,8 +1367,8 @@ function finishTerrain({ geo, raw, pre }) {
     const onBridgeSpan = nr && !nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF - 4;
     if (nr && !onBridgeSpan) {
       dRoad = nr.d;
-      const flat = nr.w / 2 + 54;
-      h = lerp(nr.ry[nr.i] - 1.45, h, smooth((dRoad - flat) / 145));
+      const flat = nr.w / 2 + 48;
+      h = lerp(nr.ry[nr.i] - 1.65, h, smooth((dRoad - flat) / 110));
     }
     const rn = nearestIn(RIVER_IDX, x, z, 1);
     if (rn) {
