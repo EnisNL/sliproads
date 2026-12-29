@@ -914,16 +914,35 @@ function buildRoadMesh() {
 
   // Split road & guardrails into 16 frustum-culled chunks for high FPS
   const RCHUNKS = 16;
+  const skirtMat = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.92, metalness: 0.05 });
   for (let c = 0; c < RCHUNKS; c++) {
     const k0 = Math.floor((c / RCHUNKS) * M), k1 = Math.floor(((c + 1) / RCHUNKS) * M);
     const pos = [], uv = [], idx = [];
+    const skPos = [], skIdx = [];
+    let skOff = 0;
     for (let k = k0; k <= k1; k++) {
       const i = k % M, w = ROAD_W / 2;
       pos.push(RX[i] - NX[i] * w, RY[i] + 0.03, RZ[i] - NZ[i] * w, RX[i] + NX[i] * w, RY[i] + 0.03, RZ[i] + NZ[i] * w);
       const v = k * SP / 40;
       uv.push(0, v, 1, v);
       if (k < k1) { const a = (k - k0) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      for (const s of [-1, 1]) {
+        const wIn = w * s, wOut = (w + 1.6) * s;
+        skPos.push(RX[i] + NX[i] * wIn, RY[i] + 0.02, RZ[i] + NZ[i] * wIn, RX[i] + NX[i] * wOut, RY[i] - 1.6, RZ[i] + NZ[i] * wOut);
+      }
+      if (k < k1) {
+        const bL = skOff, bR = skOff + 2;
+        skIdx.push(bL, bL + 4, bL + 1, bL + 1, bL + 4, bL + 5);
+        skIdx.push(bR, bR + 1, bR + 4, bR + 1, bR + 5, bR + 4);
+      }
+      skOff += 4;
     }
+    const skGeo = new THREE.BufferGeometry();
+    skGeo.setAttribute('position', new THREE.Float32BufferAttribute(skPos, 3));
+    skGeo.setIndex(skIdx);
+    skGeo.computeVertexNormals();
+    skGeo.computeBoundingSphere();
+    scene.add(new THREE.Mesh(skGeo, skirtMat));
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
@@ -1095,13 +1114,13 @@ function finishTerrain({ geo, raw, pre }) {
   const pos = geo.attributes.position;
   HM = new Float32Array(pos.count);
   const ero = new Float32Array(pos.count);
-  const flat = ROAD_W / 2 + 18;
+  const flat = ROAD_W / 2 + 26;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
     ero[i] = (raw[i] - pre[i]) * CELLSZ;
     let h = raw[i] * CELLSZ, dRoad = 1e9;
     const nr = nearestRoad(x, z, 2);
-    if (nr) { dRoad = nr.d; h = lerp(RY[nr.i] - 0.2, h, smooth((dRoad - flat) / 170)); }
+    if (nr) { dRoad = nr.d; h = lerp(RY[nr.i] - 0.75, h, smooth((dRoad - flat) / 145)); }
     const rn = nearestIn(RIVER_IDX, x, z, 1);
     if (rn) {
       const rw = 22 + 10 * noise2(rn.i * 0.01, 5.5);
