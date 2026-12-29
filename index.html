@@ -778,9 +778,9 @@ scene.add(sun, sun.target);
 // =====================================================================================
 // WORLD DATA & SPATIAL INDEX
 // =====================================================================================
-const SIZE = 22400, SEG = 320, CELLSZ = SIZE / SEG, HALF = SIZE / 2, ROW = SEG + 1;
+const SIZE = 54000, SEG = 360, CELLSZ = SIZE / SEG, HALF = SIZE / 2, ROW = SEG + 1;
 const ROAD_W = 13.5, SPLIT_W = 13.5;
-let M, SP, RX, RZ, RY, TX, TZ, NX, NZ, WATER = 0, FOG_BASE = 0;
+let M, SP, RX, RZ, RY, TX, TZ, NX, NZ, WATER = 0, FOG_BASE = 0, TOWN_Y = 60;
 let BRIDGE_I = 0;
 const BRIDGE_HALF = 44;
 let BRANCHES = [];
@@ -788,12 +788,12 @@ let HM;
 function roadWidthAt(i) {
   if (!M) return ROAD_W;
   const t = i / M;
-  let w = ROAD_W;
-  for (const [c, span, extra] of [[0.08, 0.04, 8.5], [0.36, 0.045, 9.0], [0.68, 0.04, 8.5]]) {
-    const d = Math.abs(t - c);
-    if (d < span) w = Math.max(w, ROAD_W + extra * smooth(1 - d / span));
+  // Almost half the outer loop (side of the map) is a wide 4-lane highway (24m); rest is 2-lane (13.5m)
+  if (t >= 0.05 && t <= 0.48) {
+    const edge = Math.min((t - 0.05) / 0.025, (0.48 - t) / 0.025, 1.0);
+    return ROAD_W + 10.5 * smooth(edge);
   }
-  return w;
+  return ROAD_W;
 }
 function isBridgeIdx(i) {
   return M > 0 && Math.abs(i - BRIDGE_I) <= BRIDGE_HALF;
@@ -863,10 +863,10 @@ function groundHeight(x, z) {
 // ROAD, RIVERS, BRIDGES, GUARDRAILS, STREETLAMPS
 // =====================================================================================
 function buildRoad() {
-  const ctrl = [], NC = 60;
+  const ctrl = [], NC = 72;
   for (let k = 0; k < NC; k++) {
     const a = k / NC * Math.PI * 2;
-    const r = 3450 + 1050 * Math.sin(a * 4.0) + 720 * Math.cos(a * 7.0) + 820 * noise2(Math.cos(a) * 1.6 + 7, Math.sin(a) * 1.6 + 3) + 460 * noise2(Math.cos(a) * 4.4 - 2, Math.sin(a) * 4.4 + 9);
+    const r = 8400 + 2100 * Math.sin(a * 4.0) + 1400 * Math.cos(a * 7.0) + 1800 * noise2(Math.cos(a) * 1.6 + 7, Math.sin(a) * 1.6 + 3) + 950 * noise2(Math.cos(a) * 4.4 - 2, Math.sin(a) * 4.4 + 9);
     ctrl.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
   }
   const curve = new THREE.CatmullRomCurve3(ctrl, true, 'centripetal');
@@ -904,6 +904,7 @@ function buildRoad() {
   for (let i = 0; i < M; i++) { mn = Math.min(mn, RY[i]); avg += RY[i] / M; }
   WATER = mn - 7;
   FOG_BASE = avg;
+  TOWN_Y = Math.max(avg + 10, WATER + 18);
 
   // Elevate a scenic Alpine Bridge span above the river valley
   BRIDGE_I = Math.floor(M * 0.13);
@@ -921,29 +922,26 @@ function buildRoad() {
   }
   ROAD_IDX = makeIndex(RX, RZ);
 
-  // Build 2 clean cross-interior 2-lane Y-fork road splits (curving inward, never overlapping the outer loop)
+  // Build 2 clean cross-interior 2-lane Y-fork roads meeting at the central Christmas Village (0, 0) + 2 small village streets
   BRANCHES = [];
   const splits = [[0.06, 0.56], [0.31, 0.81]];
   for (let sIdx = 0; sIdx < splits.length; sIdx++) {
     const i0 = Math.floor(splits[sIdx][0] * M), i1 = Math.floor(splits[sIdx][1] * M);
     const p0 = new THREE.Vector3(RX[i0], 0, RZ[i0]);
     const p1 = new THREE.Vector3(RX[i1], 0, RZ[i1]);
-    // Step cleanly off the main road tangent toward the interior
     const in0 = new THREE.Vector3(-p0.x, 0, -p0.z).normalize();
     const in1 = new THREE.Vector3(-p1.x, 0, -p1.z).normalize();
-    const mid = new THREE.Vector3((p0.x + p1.x) * 0.25, 0, (p0.z + p1.z) * 0.25);
-    const sidePerp = new THREE.Vector3(-in0.z, 0, in0.x).multiplyScalar(sIdx === 0 ? 450 : -450);
     const bCtrl = [
       p0,
-      p0.clone().addScaledVector(new THREE.Vector3(TX[i0], 0, TZ[i0]), 65).addScaledVector(in0, 55),
-      p0.clone().lerp(mid, 0.55).addScaledVector(sidePerp, 0.6),
-      mid.clone().add(sidePerp),
-      p1.clone().lerp(mid, 0.55).addScaledVector(sidePerp, 0.6),
-      p1.clone().addScaledVector(new THREE.Vector3(-TX[i1], 0, -TZ[i1]), 65).addScaledVector(in1, 55),
+      p0.clone().addScaledVector(new THREE.Vector3(TX[i0], 0, TZ[i0]), 85).addScaledVector(in0, 75),
+      p0.clone().multiplyScalar(0.55).add(new THREE.Vector3(sIdx === 0 ? 480 : -480, 0, sIdx === 0 ? -420 : 420)),
+      new THREE.Vector3(0, 0, 0),
+      p1.clone().multiplyScalar(0.55).add(new THREE.Vector3(sIdx === 0 ? -480 : 480, 0, sIdx === 0 ? 420 : -420)),
+      p1.clone().addScaledVector(new THREE.Vector3(-TX[i1], 0, -TZ[i1]), 85).addScaledVector(in1, 75),
       p1,
     ];
     const bCurve = new THREE.CatmullRomCurve3(bCtrl, false, 'centripetal');
-    const bLen = bCurve.getLength(), bM = Math.max(40, Math.round(bLen / 3.0)), bSP = bLen / (bM - 1);
+    const bLen = bCurve.getLength(), bM = Math.max(60, Math.round(bLen / 4.0)), bSP = bLen / (bM - 1);
     const bPts = bCurve.getSpacedPoints(bM - 1);
     const bRX = new Float32Array(bM), bRZ = new Float32Array(bM);
     let bRY = new Float32Array(bM);
@@ -954,7 +952,8 @@ function buildRoad() {
       const endBlend = smooth(Math.min(f * 8, (1 - f) * 8));
       const endH = lerp(RY[i0], RY[i1], f);
       const mH = mountain(bRX[i], bRZ[i]) * 0.65 + 42;
-      bRY[i] = lerp(endH, Math.max(mH, WATER + 6), endBlend);
+      const townBlend = 1 - smooth((Math.hypot(bRX[i], bRZ[i]) - 220) / 260);
+      bRY[i] = lerp(lerp(endH, Math.max(mH, WATER + 6), endBlend), TOWN_Y, townBlend);
     }
     const bMaxD = 0.085 * bSP;
     for (let p = 0; p < 4; p++) {
@@ -969,6 +968,22 @@ function buildRoad() {
     }
     BRANCHES.push({ RX: bRX, RY: bRY, RZ: bRZ, TX: bTX, TZ: bTZ, NX: bNX, NZ: bNZ, M: bM, SP: bSP, W: SPLIT_W, i0, i1, IDX: makeIndex(bRX, bRZ) });
   }
+  // 2 small village streets around the Christmas town square
+  for (const zOff of [-145, 145]) {
+    const sM = 72, sRX = new Float32Array(sM), sRY = new Float32Array(sM), sRZ = new Float32Array(sM);
+    const sTX = new Float32Array(sM), sTZ = new Float32Array(sM), sNX = new Float32Array(sM), sNZ = new Float32Array(sM);
+    for (let i = 0; i < sM; i++) {
+      sRX[i] = -240 + (i / (sM - 1)) * 480;
+      sRZ[i] = zOff + Math.sin((i / (sM - 1)) * Math.PI) * (zOff > 0 ? 18 : -18);
+      sRY[i] = TOWN_Y;
+    }
+    for (let i = 0; i < sM; i++) {
+      const a = Math.min(sM - 1, i + 1), b = Math.max(0, i - 1);
+      const tx = sRX[a] - sRX[b], tz = sRZ[a] - sRZ[b], l = Math.hypot(tx, tz) || 1;
+      sTX[i] = tx / l; sTZ[i] = tz / l; sNX[i] = -sTZ[i]; sNZ[i] = sTX[i];
+    }
+    BRANCHES.push({ RX: sRX, RY: sRY, RZ: sRZ, TX: sTX, TZ: sTZ, NX: sNX, NZ: sNZ, M: sM, SP: 480 / (sM - 1), W: 9.0, i0: -1, i1: -1, IDX: makeIndex(sRX, sRZ) });
+  }
 }
 
 function buildRivers() {
@@ -979,11 +994,11 @@ function buildRivers() {
     xs.push(RX[BRIDGE_I] + NX[BRIDGE_I] * t + TX[BRIDGE_I] * sway);
     zs.push(RZ[BRIDGE_I] + NZ[BRIDGE_I] * t + TZ[BRIDGE_I] * sway);
   }
-  for (let r = 0; r < 4; r++) {
-    const a0 = r * 1.6 + 0.4;
-    let x = Math.cos(a0) * 10500, z = Math.sin(a0) * 10500;
+  for (let r = 0; r < 5; r++) {
+    const a0 = r * 1.25 + 0.4;
+    let x = Math.cos(a0) * 24000, z = Math.sin(a0) * 24000;
     let hd = a0 + Math.PI + noise2(r * 3.1, 1.7) * 0.5;
-    for (let k = 0; k < 1800; k++) {
+    for (let k = 0; k < 3200; k++) {
       hd += noise2(r * 7.3 + k * 0.015, 3.3) * 0.09;
       x += Math.cos(hd) * 12; z += Math.sin(hd) * 12;
       if (Math.abs(x) > HALF - 20 || Math.abs(z) > HALF - 20) { if (k > 60) break; continue; }
@@ -1053,8 +1068,8 @@ function buildRoadMesh() {
   });
   envMats.push(roadMat);
 
-  // Split road & guardrails into 32 frustum-culled chunks for high FPS on 8x map
-  const RCHUNKS = 32;
+  // Split road & guardrails into 48 frustum-culled chunks for high FPS on 6x map
+  const RCHUNKS = 48;
   const skirtMat = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.92, metalness: 0.05 });
   for (let c = 0; c < RCHUNKS; c++) {
     const k0 = Math.floor((c / RCHUNKS) * M), k1 = Math.floor(((c + 1) / RCHUNKS) * M);
@@ -1377,6 +1392,8 @@ function finishTerrain({ geo, raw, pre }) {
     const x = pos.getX(i), z = pos.getZ(i);
     ero[i] = (raw[i] - pre[i]) * CELLSZ;
     let h = raw[i] * CELLSZ, dRoad = 1e9;
+    const townD = Math.hypot(x, z);
+    if (townD < 480) h = lerp(TOWN_Y - 0.55, h, smooth((townD - 270) / 210));
     const nr = nearestAnyRoad(x, z, 2);
     const onBridgeSpan = nr && !nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF - 4;
     if (nr && !onBridgeSpan) {
@@ -1399,7 +1416,7 @@ function finishTerrain({ geo, raw, pre }) {
   const nrmArr = geo.attributes.normal.array;
   const posArr = pos.array;
   // Split into 8x8 frustum-culled chunks (cuts ~70-75% of terrain triangles per frame!)
-  const CHUNKS = 10, CSEG = SEG / CHUNKS, CROW = CSEG + 1;
+  const CHUNKS = 12, CSEG = SEG / CHUNKS, CROW = CSEG + 1;
   for (let cz = 0; cz < CHUNKS; cz++) for (let cx = 0; cx < CHUNKS; cx++) {
     const vCount = CROW * CROW;
     const cPos = new Float32Array(vCount * 3);
@@ -1452,7 +1469,7 @@ function hasRail(i, s) {
   return Math.sin(i * 0.022 + s * 0.8) > -0.38;
 }
 
-const TREE_GRID_N = 96;
+const TREE_GRID_N = 120;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
 function buildTrees() {
   const parts = [colorize(new THREE.CylinderGeometry(0.2, 0.32, 1.8, 5).translate(0, 0.9, 0), 0x4a3426)];
@@ -1463,7 +1480,7 @@ function buildTrees() {
   }
   const treeGeo = mergeGeometries(parts);
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, flatShading: true, envMapIntensity: 0.0 });
-  const COUNT = 2600, CHUNKS = 12, CSZ = SIZE / CHUNKS;
+  const COUNT = 3400, CHUNKS = 12, CSZ = SIZE / CHUNKS;
   const buckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   let placed = 0, tries = 0;
@@ -1473,6 +1490,7 @@ function buildTrees() {
     const off = ROAD_W / 2 + 5.5 + Math.pow(Math.random(), 2.2) * 260;
     const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * 20;
     const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * 20;
+    if (Math.hypot(x, z) < 310) continue;
     const nr = nearestAnyRoad(x, z, 1);
     if (nr && nr.d < nr.w / 2 + 5.5) continue;
     const h = sampleTerrain(x, z);
@@ -1499,6 +1517,116 @@ function buildTrees() {
     im.matrixAutoUpdate = false; im.updateMatrix();
     treesGroup.add(im);
   }
+}
+
+function makeSpeedSignTex(limit) {
+  const cv = document.createElement('canvas'); cv.width = 64; cv.height = 64;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#f8fafc'; c.beginPath(); c.arc(32, 32, 30, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = '#dc2626'; c.lineWidth = 7; c.beginPath(); c.arc(32, 32, 26, 0, Math.PI * 2); c.stroke();
+  c.fillStyle = '#0f172a'; c.font = 'bold 24px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.fillText(String(limit), 32, 34);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function buildVillageAndSigns() {
+  const vGroup = new THREE.Group();
+  const wallMats = [
+    new THREE.MeshStandardMaterial({ color: 0xdfd3c3, roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ color: 0xc8b6a6, roughness: 0.85 }),
+    new THREE.MeshStandardMaterial({ color: 0x9b6b43, roughness: 0.8 }),
+  ];
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x2b303a, roughness: 0.7 });
+  const snowRoofMat = new THREE.MeshStandardMaterial({ color: 0xeaf0f8, roughness: 0.65 });
+  const winMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+  const xmasMats = [
+    new THREE.MeshBasicMaterial({ color: 0xff2238 }),
+    new THREE.MeshBasicMaterial({ color: 0x22c55e }),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15 }),
+  ];
+  // 2-3 floor alpine village buildings with Christmas lights
+  const spots = [
+    [-65,-65,3],[65,-65,2],[-65,65,2],[65,65,3],
+    [-125,-75,2],[125,-75,3],[-125,75,3],[125,75,2],
+    [-75,-205,2],[75,-205,3],[-75,205,3],[75,205,2],
+    [-175,-205,2],[175,-205,2],[-175,205,2],[175,205,2],
+  ];
+  const bulbGeo = new THREE.BoxGeometry(0.45, 0.35, 0.45);
+  spots.forEach(([bx, bz, floors], idx) => {
+    const nr = nearestAnyRoad(bx, bz, 1);
+    if (nr && nr.d < nr.w / 2 + 10) return;
+    const w = 13 + (idx % 3) * 3, d = 12 + ((idx + 1) % 3) * 2.5, h = floors * 3.6;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMats[idx % wallMats.length]);
+    body.position.set(bx, TOWN_Y + h / 2 - 0.3, bz);
+    body.matrixAutoUpdate = false; body.updateMatrix();
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.78, 3.8, 4).rotateY(Math.PI / 4), idx % 2 === 0 ? snowRoofMat : roofMat);
+    roof.position.set(bx, TOWN_Y + h + 1.6, bz);
+    roof.matrixAutoUpdate = false; roof.updateMatrix();
+    const win = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 1.3, d + 0.16), winMat);
+    win.position.set(bx, TOWN_Y + h * 0.45, bz);
+    win.matrixAutoUpdate = false; win.updateMatrix();
+    vGroup.add(body, roof, win);
+    // Christmas string lights along building eaves
+    for (let k = -2; k <= 2; k++) {
+      const b1 = new THREE.Mesh(bulbGeo, xmasMats[(idx + k + 6) % 3]);
+      b1.position.set(bx + k * (w * 0.2), TOWN_Y + h - 0.1, bz + d / 2 + 0.22);
+      b1.matrixAutoUpdate = false; b1.updateMatrix();
+      const b2 = new THREE.Mesh(bulbGeo, xmasMats[(idx + k + 7) % 3]);
+      b2.position.set(bx + k * (w * 0.2), TOWN_Y + h - 0.1, bz - d / 2 - 0.22);
+      b2.matrixAutoUpdate = false; b2.updateMatrix();
+      vGroup.add(b1, b2);
+    }
+  });
+  // Decorated Christmas trees in village plaza
+  const pineMat = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.85 });
+  const starMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+  for (const [tx, tz] of [[-28, -28], [28, 28], [-28, 28]]) {
+    const nr = nearestAnyRoad(tx, tz, 1);
+    if (nr && nr.d < nr.w / 2 + 4) continue;
+    const tr = new THREE.Mesh(new THREE.ConeGeometry(2.6, 8.5, 7), pineMat);
+    tr.position.set(tx, TOWN_Y + 4.2, tz);
+    tr.matrixAutoUpdate = false; tr.updateMatrix();
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), starMat);
+    star.position.set(tx, TOWN_Y + 8.9, tz);
+    star.matrixAutoUpdate = false; star.updateMatrix();
+    vGroup.add(tr, star);
+    for (let k = 0; k < 6; k++) {
+      const a = k * 1.05, r = 1.9 - k * 0.22;
+      const orb = new THREE.Mesh(bulbGeo, xmasMats[k % 3]);
+      orb.position.set(tx + Math.cos(a) * r, TOWN_Y + 2.0 + k * 0.95, tz + Math.sin(a) * r);
+      orb.matrixAutoUpdate = false; orb.updateMatrix();
+      vGroup.add(orb);
+    }
+  }
+  // Speed limit signs (50 town, 80 mountain 2-lane, 130 4-lane highway)
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.35 });
+  const signMats = {
+    50:  new THREE.MeshBasicMaterial({ map: makeSpeedSignTex(50), side: THREE.DoubleSide }),
+    80:  new THREE.MeshBasicMaterial({ map: makeSpeedSignTex(80), side: THREE.DoubleSide }),
+    130: new THREE.MeshBasicMaterial({ map: makeSpeedSignTex(130), side: THREE.DoubleSide }),
+  };
+  const postGeo = new THREE.CylinderGeometry(0.06, 0.06, 3.2, 6);
+  const discGeo = new THREE.CircleGeometry(0.72, 16);
+  for (let i = 0; i < M; i += 140) {
+    const rw = roadWidthAt(i);
+    const lim = rw > 18 ? 130 : 80;
+    const off = rw / 2 + 2.2;
+    const sx = RX[i] + NX[i] * off, sz = RZ[i] + NZ[i] * off, sy = RY[i];
+    const yaw = Math.atan2(TX[i], TZ[i]);
+    const p = new THREE.Mesh(postGeo, postMat);
+    p.position.set(sx, sy + 1.5, sz); p.matrixAutoUpdate = false; p.updateMatrix();
+    const d = new THREE.Mesh(discGeo, signMats[lim]);
+    d.position.set(sx, sy + 2.8, sz); d.rotation.y = yaw; d.matrixAutoUpdate = false; d.updateMatrix();
+    vGroup.add(p, d);
+  }
+  for (const [sx, sz] of [[-24, -135], [24, 135], [-135, 24], [135, -24]]) {
+    const p = new THREE.Mesh(postGeo, postMat);
+    p.position.set(sx, TOWN_Y + 1.5, sz); p.matrixAutoUpdate = false; p.updateMatrix();
+    const d = new THREE.Mesh(discGeo, signMats[50]);
+    d.position.set(sx, TOWN_Y + 2.8, sz); d.matrixAutoUpdate = false; d.updateMatrix();
+    vGroup.add(p, d);
+  }
+  scene.add(vGroup);
 }
 
 // =====================================================================================
@@ -4505,6 +4633,7 @@ function loopStep() {
     buildRoadMesh();
     buildTrees();
     buildWater();
+    buildVillageAndSigns();
     buildShowroomStage();
     spawnTraffic();
     spawnCops();
