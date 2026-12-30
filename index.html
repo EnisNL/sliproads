@@ -971,6 +971,29 @@ function buildRivers() {
   RIVER_IDX = makeIndex(Float32Array.from(xs), Float32Array.from(zs));
 }
 
+const ROAD_PUDDLES = [];
+function isOnPuddle(wx, wz) {
+  const nr = nearestAnyRoad(wx, wz, 1);
+  if (!nr || nr.d > nr.w * 0.48) return false;
+  const lat = (wx - RX[nr.i]) * NX[nr.i] + (wz - RZ[nr.i]) * NZ[nr.i];
+  const u = lat / nr.w + 0.5;
+  const v = (((nr.i * SP / 40) % 1) + 1) % 1;
+  for (let k = 0; k < ROAD_PUDDLES.length; k++) {
+    const pd = ROAD_PUDDLES[k];
+    const du = u - pd.u;
+    let dv = v - pd.v;
+    if (dv > 0.5) dv -= 1; else if (dv < -0.5) dv += 1;
+    const dx = du * 0.5, dy = dv;
+    const dist = Math.hypot(dx, dy);
+    if (dist < pd.rMax) {
+      const a = Math.atan2(dy, dx);
+      const rMod = pd.r * (0.72 + 0.20 * Math.sin(3 * a + pd.p1) + 0.14 * Math.cos(5 * a + pd.p2) + 0.08 * Math.sin(2 * a + pd.p3));
+      if (dist < rMod) return true;
+    }
+  }
+  return false;
+}
+
 function makeRoadTextures() {
   const W = 256, H = 512;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -1005,15 +1028,31 @@ function makeRoadTextures() {
     rg.addColorStop(0, 'rgba(140,140,140,0)'); rg.addColorStop(0.5, 'rgba(155,155,155,0.92)'); rg.addColorStop(1, 'rgba(140,140,140,0)');
     r.fillStyle = rg; r.fillRect(x - 18, 0, 36, H);
   }
-  // Mirror-smooth sky & light-reflecting water puddles (roughness ~ 0.008)
-  for (let k = 0; k < 65; k++) {
-    const px = 28 + Math.random() * (W - 56), py = Math.random() * H, pr = 14 + Math.random() * 34;
-    const pg = r.createRadialGradient(px, py, 0, px, py, pr);
-    pg.addColorStop(0, 'rgba(2,2,2,0.99)'); pg.addColorStop(0.75, 'rgba(4,4,4,0.95)'); pg.addColorStop(1, 'rgba(4,4,4,0)');
-    r.fillStyle = pg; r.beginPath(); r.arc(px, py, pr, 0, Math.PI * 2); r.fill();
-    const cg = c.createRadialGradient(px, py, 0, px, py, pr);
-    cg.addColorStop(0, 'rgba(8,18,28,0.58)'); cg.addColorStop(0.8, 'rgba(14,26,38,0.35)'); cg.addColorStop(1, 'rgba(14,26,38,0)');
-    c.fillStyle = cg; c.beginPath(); c.arc(px, py, pr, 0, Math.PI * 2); c.fill();
+  // Organic, irregularly shaped mirror-smooth water puddles (roughness ~ 0.008)
+  ROAD_PUDDLES.length = 0;
+  for (let k = 0; k < 42; k++) {
+    const px = 32 + Math.random() * (W - 64), py = Math.random() * H, pr = 14 + Math.random() * 28;
+    const p1 = Math.random() * 6.28, p2 = Math.random() * 6.28, p3 = Math.random() * 6.28;
+    ROAD_PUDDLES.push({ u: px / W, v: 1 - py / H, r: pr / H, rMax: (pr * 1.15) / H, p1, p2, p3 });
+    const traceOrganic = (ctx, ox, oy, scale) => {
+      ctx.beginPath();
+      for (let s = 0; s <= 24; s++) {
+        const a = (s / 24) * Math.PI * 2;
+        const rad = pr * scale * (0.72 + 0.20 * Math.sin(3 * a + p1) + 0.14 * Math.cos(5 * a + p2) + 0.08 * Math.sin(2 * a + p3));
+        const x = ox + Math.cos(a) * rad * 0.72, y = oy + Math.sin(a) * rad;
+        if (s === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+    };
+    for (const wy of [py, py - H, py + H]) {
+      if (wy < -pr * 1.3 || wy > H + pr * 1.3) continue;
+      const pg = r.createRadialGradient(px, wy, 0, px, wy, pr * 1.1);
+      pg.addColorStop(0, 'rgba(2,2,2,0.99)'); pg.addColorStop(0.75, 'rgba(4,4,4,0.95)'); pg.addColorStop(1, 'rgba(4,4,4,0)');
+      r.fillStyle = pg; traceOrganic(r, px, wy, 1.0); r.fill();
+      const cg = c.createRadialGradient(px, wy, 0, px, wy, pr * 1.1);
+      cg.addColorStop(0, 'rgba(8,18,28,0.58)'); cg.addColorStop(0.8, 'rgba(14,26,38,0.35)'); cg.addColorStop(1, 'rgba(14,26,38,0)');
+      c.fillStyle = cg; traceOrganic(c, px, wy, 1.0); c.fill();
+    }
   }
   c.fillStyle = '#ebebe2';
   c.fillRect(14, 0, 5, H); c.fillRect(237, 0, 5, H);
@@ -2737,6 +2776,57 @@ function emitSkid(x, y, z, heading, pitch, roll, lenScale) {
 }
 
 // =====================================================================================
+// PUDDLE RIPPLE WAVES POOL (zero GC, 1 draw call InstancedMesh)
+// =====================================================================================
+const RIPPLE_N = 28;
+const rippleParts = [
+  new THREE.RingGeometry(0.42, 0.50, 20).rotateX(-Math.PI / 2),
+  new THREE.RingGeometry(0.72, 0.78, 20).rotateX(-Math.PI / 2),
+];
+const rippleGeo = mergeGeometries(rippleParts);
+const rippleMat = new THREE.MeshBasicMaterial({
+  color: 0xcfeaff, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide,
+  polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5,
+});
+const rippleMesh = new THREE.InstancedMesh(rippleGeo, rippleMat, RIPPLE_N);
+rippleMesh.frustumCulled = false;
+scene.add(rippleMesh);
+for (let i = 0; i < RIPPLE_N; i++) {
+  _skM.compose(_skP.set(0, -9999, 0), _skQ, _skS);
+  rippleMesh.setMatrixAt(i, _skM);
+}
+rippleMesh.instanceMatrix.needsUpdate = true;
+const ripples = Array.from({ length: RIPPLE_N }, () => ({ x: 0, y: -9999, z: 0, age: 1, max: 0.65, pitch: 0, roll: 0 }));
+let rippleHead = 0, puddleSplashAcc = 0, puddleWaveCool = 0;
+function emitRipple(x, y, z, pitch, roll) {
+  const rp = ripples[rippleHead];
+  rp.x = x; rp.y = y; rp.z = z; rp.age = 0; rp.max = 0.60; rp.pitch = pitch; rp.roll = roll;
+  rippleHead = (rippleHead + 1) % RIPPLE_N;
+}
+function updateRipples(dt) {
+  let anyActive = false;
+  for (let i = 0; i < RIPPLE_N; i++) {
+    const rp = ripples[i];
+    if (rp.age < rp.max) {
+      rp.age += dt;
+      const t = rp.age / rp.max;
+      const s = (0.35 + t * 2.55) * (1 - t * 0.15);
+      _skE.set(rp.pitch, 0, rp.roll);
+      _skQ.setFromEuler(_skE);
+      _skM.compose(_skP.set(rp.x, rp.y, rp.z), _skQ, _skS.set(s, 1, s));
+      rippleMesh.setMatrixAt(i, _skM);
+      anyActive = true;
+    } else if (rp.y > -9000) {
+      rp.y = -9999;
+      _skM.compose(_skP.set(0, -9999, 0), _skQ, _skS.set(1, 1, 1));
+      rippleMesh.setMatrixAt(i, _skM);
+      anyActive = true;
+    }
+  }
+  if (anyActive) rippleMesh.instanceMatrix.needsUpdate = true;
+}
+
+// =====================================================================================
 // GAME STATE, TRAFFIC, PHYSICS
 // =====================================================================================
 const car = { x: 0, y: 0, z: 0, heading: 0, vx: 0, vz: 0, vF: 0, vR: 0, steer: 0, yawRate: 0, roll: 0, pitch: 0, onRoad: true, rpm: 900, gear: 'N', throttle: 0, boost: 0, flameT: 0, prevThr: 0 };
@@ -3375,6 +3465,29 @@ function updatePlayer(dt) {
     ud.flameLight.intensity = 0;
   }
   car.boost = lerp(car.boost, thrN ? clamp((car.rpm - 2200) / 5200, 0, 1) : 0, 1 - Math.exp(-dt * 6));
+
+  // Tire water puddle splash & expanding puddle ripple waves when driving over road puddles
+  puddleWaveCool = Math.max(0, puddleWaveCool - dt);
+  if (onRoad && sp > 3.5) {
+    let hitPuddle = false;
+    for (const az of [1.35, -1.35]) {
+      for (const sx of [-0.90, 0.90]) {
+        const tx = car.x + fX * az + rX * sx, tz = car.z + fZ * az + rZ * sx;
+        if (isOnPuddle(tx, tz)) {
+          hitPuddle = true;
+          puddleSplashAcc += sp * dt * 0.55;
+          if (puddleSplashAcc >= 1) {
+            puddleSplashAcc = 0;
+            emitSpray(tx, car.y + 0.16, tz, car.vx * 0.28 + rX * sx * 2.2 + (Math.random() - 0.5) * 1.5, 1.4 + Math.min(2.6, sp * 0.05) + Math.random() * 1.1, car.vz * 0.28 + rZ * sx * 2.2 + (Math.random() - 0.5) * 1.5, 0.45 + Math.random() * 0.35);
+          }
+          if (puddleWaveCool <= 0) {
+            emitRipple(tx, car.y + 0.06, tz, car.pitch, car.roll);
+          }
+        }
+      }
+    }
+    if (hitPuddle && puddleWaveCool <= 0) puddleWaveCool = 0.08;
+  }
 
   // Tire snow spray & persistent tyre marks when drifting, braking hard, or going fast
   const slip = Math.abs(vR);
@@ -4849,6 +4962,7 @@ function loopStep() {
     if (started) { interactTraffic(dt); updateCops(dt); }
     updateCamera(dt);
     updateSpray(dt);
+    updateRipples(dt);
     if ((frameIdx & 3) === 0) {
       updateLamps();
       const gx = car.x, gz = car.z;
