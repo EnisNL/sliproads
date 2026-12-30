@@ -1383,10 +1383,10 @@ function makeTerrainMaterial() {
         float nBlade = (tDist < 130.0) ? tn3(vWPos * 2.8) : 0.5;
         float eroMask = clamp(vEro * 0.28, -0.38, 0.38);
         float shore = 1.0 - smoothstep(uWater + 0.3, uWater + 4.8, vWPos.y);
-        float grass = smoothstep(0.52, 0.78, twn.y + (nBig - 0.5) * 0.32 + eroMask);
+        float grass = smoothstep(0.42, 0.70, twn.y + (nBig - 0.5) * 0.28 + eroMask);
         vec3 rock = mix(vec3(0.24, 0.23, 0.21), vec3(0.38, 0.36, 0.33), fract(vWPos.y * 0.05 + nBig)) * (0.72 + 0.5 * nSm);
-        vec3 grassBase = mix(vec3(0.11, 0.28, 0.09), vec3(0.24, 0.46, 0.14), nBig);
-        vec3 grassC = mix(grassBase, vec3(0.34, 0.45, 0.15), nBlade * 0.45) * (0.78 + 0.38 * nBlade);
+        vec3 grassBase = mix(vec3(0.11, 0.34, 0.09), vec3(0.19, 0.49, 0.13), nBig);
+        vec3 grassC = mix(grassBase, vec3(0.24, 0.54, 0.16), nBlade * 0.28) * (0.86 + 0.22 * nSm);
         vec3 sandC = vec3(0.84, 0.75, 0.54) * (0.9 + 0.12 * nSm);
         vec3 snowC = vec3(0.91, 0.94, 0.99) * (0.94 + 0.06 * nSm);
         float mtnSnow = smoothstep(uWater + 85.0, uWater + 185.0, vWPos.y) * smoothstep(0.35, 0.72, twn.y + (nBig - 0.5) * 0.30 + eroMask);
@@ -1731,24 +1731,33 @@ function buildTrees() {
       treeChunkMeshes.push(im);
     }
   }
-  // Subdivided Curved 3D Grass Blades (upgraded live to Poly Haven grass_medium_01_1k.gltf once loaded)
+  // Smooth 3D Tapered Grass Clumps (9 curved blades with root-to-tip vertex color gradient, zero alphaTest pixelation!)
   const bladeParts = [];
-  for (let b = 0; b < 5; b++) {
-    const ba = (b / 5) * Math.PI * 2 + 0.3, lean = 0.25 + (b % 2) * 0.14;
-    const bg = new THREE.PlaneGeometry(0.16, 1.05, 1, 3);
+  const cBase = new THREE.Color(0x163d12), cMid = new THREE.Color(0x2f7a20), cTip = new THREE.Color(0x5eb032), cTmp = new THREE.Color();
+  for (let b = 0; b < 9; b++) {
+    const ba = (b / 9) * Math.PI * 2 + (b % 3) * 0.22;
+    const h = 0.75 + (b % 3) * 0.18;
+    const lean = 0.22 + (b % 3) * 0.11;
+    const bg = new THREE.PlaneGeometry(0.13, h, 1, 3);
     const bp = bg.attributes.position;
+    const cols = new Float32Array(bp.count * 3);
     for (let vi = 0; vi < bp.count; vi++) {
-      const y = bp.getY(vi) + 0.525, t = y / 1.05;
-      bp.setX(vi, bp.getX(vi) * (1 - t * 0.88));
+      const y = bp.getY(vi) + h * 0.5, t = y / h;
+      bp.setX(vi, bp.getX(vi) * (1 - t * 0.92));
       bp.setY(vi, y);
       bp.setZ(vi, t * t * lean);
+      if (t < 0.5) cTmp.lerpColors(cBase, cMid, t * 2);
+      else cTmp.lerpColors(cMid, cTip, (t - 0.5) * 2);
+      cols[vi * 3] = cTmp.r; cols[vi * 3 + 1] = cTmp.g; cols[vi * 3 + 2] = cTmp.b;
     }
+    bg.setAttribute('color', new THREE.BufferAttribute(cols, 3));
     bg.computeVertexNormals();
-    bg.rotateY(ba).translate(Math.cos(ba) * 0.16, 0, Math.sin(ba) * 0.16);
-    bladeParts.push(colorize(bg.toNonIndexed(), b % 2 === 0 ? 0x2d6e22 : 0x3f852c));
+    const rad = b < 3 ? 0.08 : 0.22;
+    bg.rotateY(ba).translate(Math.cos(ba) * rad, 0, Math.sin(ba) * rad);
+    bladeParts.push(bg.toNonIndexed());
   }
   const tuftGeo = mergeGeometries(bladeParts);
-  const tuftMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, side: THREE.DoubleSide, envMapIntensity: 0.0 });
+  const tuftMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.0, side: THREE.DoubleSide, envMapIntensity: 0.15 });
   const gBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   for (let k = 0; k < 2600; k++) {
     const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
@@ -1780,37 +1789,8 @@ function buildTrees() {
   }
 }
 
-// Stream in Poly Haven CC0 photorealistic 3D Grass (grass_medium_02: 272 KB, ~714 tris) & Ferns (fern_02: 176 KB, ~2.3k tris)
+// Stream in Poly Haven CC0 3D Ferns (fern_02: 176 KB) — grass uses smooth 3D geometry tufts without alphaTest pixelation
 function loadRealFoliageAssets() {
-  gltfLoader.load('https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/grass_medium_02/grass_medium_02_1k.gltf', (gltf) => {
-    const parts = [];
-    let grassMat = null;
-    gltf.scene.traverse((ch) => {
-      if (ch.isMesh && ch.geometry && parts.length < 1) {
-        const g = ch.geometry.clone();
-        g.scale(1.9, 2.2, 1.9);
-        parts.push(g.index ? g.toNonIndexed() : g);
-        if (!grassMat && ch.material) {
-          grassMat = ch.material.clone();
-          grassMat.alphaTest = 0.32;
-          grassMat.transparent = false;
-          grassMat.side = THREE.DoubleSide;
-          grassMat.roughness = 0.80;
-          grassMat.envMapIntensity = 0.20;
-        }
-      }
-    });
-    if (parts.length && grassMat) {
-      const mergedGrass = mergeGeometries(parts);
-      mergedGrass.computeBoundingSphere();
-      for (const gm of grassInstancedMeshes) {
-        gm.geometry = mergedGrass;
-        gm.material = grassMat;
-        gm.castShadow = false;
-        gm.computeBoundingSphere();
-      }
-    }
-  }, undefined, () => {});
 
   gltfLoader.load('https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/fern_02/fern_02_1k.gltf', (gltf) => {
     const parts = [];
@@ -2026,11 +2006,15 @@ const CAR_GEOS = (() => {
   ], false);
   const paintParts = [mainShell, roofCap];
   for (const s of [-1, 1]) {
-    paintParts.push(xform(new THREE.TorusGeometry(0.43, 0.065, 8, 16, Math.PI), 0.92 * s, 0.38, 1.38, 0, Math.PI / 2, 0));
-    paintParts.push(xform(new THREE.TorusGeometry(0.44, 0.075, 8, 16, Math.PI), 0.93 * s, 0.39, -1.38, 0, Math.PI / 2, 0));
-    paintParts.push(xform(new THREE.BoxGeometry(0.06, 0.06, 0.72), 0.65 * s, 1.04, 0.54, 0.62, 0, 0));
-    paintParts.push(xform(new THREE.BoxGeometry(0.07, 0.06, 1.02), 0.64 * s, 1.06, -1.18, -0.34, 0, 0));
-    paintParts.push(xform(new THREE.BoxGeometry(0.20, 0.09, 0.15), 0.98 * s, 0.91, 0.48, 0, 0, 0.12 * s));
+    paintParts.push(xform(new THREE.TorusGeometry(0.43, 0.068, 10, 20, Math.PI), 0.92 * s, 0.38, 1.38, 0, Math.PI / 2, 0));
+    paintParts.push(xform(new THREE.TorusGeometry(0.44, 0.078, 10, 20, Math.PI), 0.93 * s, 0.39, -1.38, 0, Math.PI / 2, 0));
+    paintParts.push(xform(new THREE.BoxGeometry(0.055, 0.055, 0.72), 0.65 * s, 1.04, 0.54, 0.62, 0, 0));
+    paintParts.push(xform(new THREE.BoxGeometry(0.065, 0.055, 1.02), 0.64 * s, 1.06, -1.18, -0.34, 0, 0));
+    // Sculpted aerodynamic teardrop side mirrors + stalks
+    paintParts.push(xform(new THREE.CylinderGeometry(0.025, 0.032, 0.14, 8), 0.90 * s, 0.88, 0.48, 0, 0, -0.65 * s));
+    paintParts.push(xform(new THREE.SphereGeometry(0.075, 12, 8).scale(1.4, 0.68, 1.05), 0.99 * s, 0.93, 0.46, 0, 0.15 * s, 0.08 * s));
+    // Side intake aero blades
+    paintParts.push(xform(new THREE.BoxGeometry(0.04, 0.34, 0.52), 0.97 * s, 0.56, -0.58, 0.18, 0.08 * s, 0));
   }
 
   // 2. Tapered 3D greenhouse glass (windshield, side windows, fastback rear glass)
@@ -2076,17 +2060,21 @@ const CAR_GEOS = (() => {
     chromeParts.push(xform(new THREE.CylinderGeometry(0.052, 0.052, 0.20, 10), ox, 0.27, -2.23, Math.PI / 2));
   }
 
-  // 6. Emissive headlights (twin DRL strips + projector lenses) & 3D tail lightbar
+  // 6. Emissive headlights (angular DRL blades + twin projector lenses) & twin-ring + lightbar taillights
   const headParts = [];
   for (const s of [-1, 1]) {
-    headParts.push(xform(new THREE.BoxGeometry(0.44, 0.04, 0.06), 0.66 * s, 0.60, 2.23, 0, -0.18 * s, 0.08 * s));
-    headParts.push(xform(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 10), 0.60 * s, 0.64, 2.22, Math.PI / 2));
-    headParts.push(xform(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 10), 0.74 * s, 0.65, 2.20, Math.PI / 2));
+    headParts.push(xform(new THREE.BoxGeometry(0.46, 0.032, 0.05), 0.66 * s, 0.59, 2.23, 0, -0.20 * s, 0.08 * s));
+    headParts.push(xform(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 12), 0.59 * s, 0.64, 2.22, Math.PI / 2));
+    headParts.push(xform(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 12), 0.74 * s, 0.65, 2.20, Math.PI / 2));
   }
   const tailParts = [
-    xform(new THREE.BoxGeometry(1.78, 0.065, 0.05), 0, 0.74, -2.21), // full-width LED lightbar
+    xform(new THREE.BoxGeometry(1.78, 0.045, 0.05), 0, 0.74, -2.21), // sleek LED lightbar
     xform(new THREE.BoxGeometry(0.14, 0.06, 0.04), 0, 0.26, -2.25),  // F1 rain light
   ];
+  for (const s of [-1, 1]) {
+    tailParts.push(xform(new THREE.TorusGeometry(0.065, 0.018, 6, 14), 0.68 * s, 0.74, -2.21));
+    tailParts.push(xform(new THREE.TorusGeometry(0.055, 0.016, 6, 14), 0.51 * s, 0.74, -2.21));
+  }
 
   // 7. Three distinct tyre & rim sets: 'sport' (low-profile), 'suv' (medium-profile 10-spoke), 'offroad' (chunky mud-terrain + beadlock)
   const makeTire = (rIn, rOut, wHalf) => {
@@ -2096,7 +2084,7 @@ const CAR_GEOS = (() => {
       new THREE.Vector2(rOut - 0.005, wHalf - 0.03), new THREE.Vector2(rOut - 0.04, wHalf + 0.01),
       new THREE.Vector2(rIn, wHalf),
     ];
-    return prepGeo(xform(new THREE.LatheGeometry(prof, 22), 0, 0, 0, 0, 0, Math.PI / 2));
+    return prepGeo(xform(new THREE.LatheGeometry(prof, 28), 0, 0, 0, 0, 0, Math.PI / 2));
   };
   const tireGeo = makeTire(0.245, 0.368, 0.16);
   const suvTireGeo = makeTire(0.255, 0.415, 0.185);
