@@ -1584,22 +1584,80 @@ const fernInstancedMeshes = [];
 const shrubBuckets = [];
 let shrubChunksMeta = null;
 
+function makeBarkTextures() {
+  const S = 256;
+  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const c = cv.getContext('2d');
+  const hv = document.createElement('canvas'); hv.width = hv.height = S;
+  const h = hv.getContext('2d');
+  const img = c.createImageData(S, S), d = img.data;
+  const hImg = h.createImageData(S, S), hd = hImg.data;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const u = x / S, v = y / S;
+      const ridge = noise2(u * 26, v * 4.5) * 0.55 + noise2(u * 52 + 3.1, v * 10) * 0.28 + noise2(u * 104, v * 22) * 0.17;
+      const moss = clamp((noise2(u * 6 + 9.2, v * 6 - 4.1) - 0.25) * 1.4, 0, 1);
+      const val = clamp(0.52 + ridge * 0.45, 0.12, 0.96);
+      const o = (y * S + x) * 4;
+      d[o] = Math.round(lerp(138 * val, 68 * val, moss));
+      d[o + 1] = Math.round(lerp(104 * val, 98 * val, moss));
+      d[o + 2] = Math.round(lerp(76 * val, 50 * val, moss));
+      d[o + 3] = 255;
+      const hvByte = Math.round(val * 255);
+      hd[o] = hd[o + 1] = hd[o + 2] = hvByte; hd[o + 3] = 255;
+    }
+  }
+  c.putImageData(img, 0, 0);
+  const nv = document.createElement('canvas'); nv.width = nv.height = S;
+  const nCtx = nv.getContext('2d');
+  const nImg = nCtx.createImageData(S, S), nd = nImg.data;
+  for (let y = 0; y < S; y++) {
+    const ym = (y - 1 + S) % S, yp = (y + 1) % S;
+    for (let x = 0; x < S; x++) {
+      const xm = (x - 1 + S) % S, xp = (x + 1) % S;
+      const dx = (hd[(y * S + xp) * 4] - hd[(y * S + xm) * 4]) * 0.7;
+      const dy = (hd[(yp * S + x) * 4] - hd[(ym * S + x) * 4]) * 0.7;
+      const l = Math.hypot(dx, dy, 48);
+      const o = (y * S + x) * 4;
+      nd[o] = clamp(Math.round((dx / l * 0.5 + 0.5) * 255), 0, 255);
+      nd[o + 1] = clamp(Math.round((dy / l * 0.5 + 0.5) * 255), 0, 255);
+      nd[o + 2] = clamp(Math.round((48 / l * 0.5 + 0.5) * 255), 0, 255);
+      nd[o + 3] = 255;
+    }
+  }
+  nCtx.putImageData(nImg, 0, 0);
+  const mk = (canvas, srgb) => {
+    const t = new THREE.CanvasTexture(canvas);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  };
+  return { map: mk(cv, true), normal: mk(nv, false) };
+}
+
 function makePalmFrondTex() {
   const W = 256, H = 512;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
   g.clearRect(0, 0, W, H);
-  // Central stem
-  g.strokeStyle = '#3f6e26'; g.lineWidth = 5;
+  // Central stem with woody-to-green gradient
+  const sg = g.createLinearGradient(0, H, 0, 16);
+  sg.addColorStop(0, '#5a4a2a'); sg.addColorStop(0.25, '#3f6e26'); sg.addColorStop(1, '#5d9132');
+  g.strokeStyle = sg; g.lineWidth = 6;
   g.beginPath(); g.moveTo(W * 0.5, H); g.lineTo(W * 0.5, 16); g.stroke();
-  // Feathered palm leaflets
-  for (let i = 0; i < 34; i++) {
-    const t = i / 34;
+  // Feathered palm leaflets with sunlit tip gradients
+  for (let i = 0; i < 38; i++) {
+    const t = i / 38;
     const y = H * 0.94 - t * (H * 0.88);
-    const span = Math.sin(t * Math.PI * 0.92 + 0.12) * (W * 0.44);
+    const span = Math.sin(t * Math.PI * 0.92 + 0.12) * (W * 0.45);
     const shade = 0.78 + (i % 4) * 0.08;
     for (const dir of [-1, 1]) {
-      g.fillStyle = `rgb(${Math.round(42 * shade)},${Math.round(112 * shade)},${Math.round(38 * shade)})`;
+      const lg = g.createLinearGradient(W * 0.5, y, W * 0.5 + dir * span, y - 34);
+      lg.addColorStop(0, `rgb(${Math.round(32 * shade)},${Math.round(92 * shade)},${Math.round(28 * shade)})`);
+      lg.addColorStop(0.65, `rgb(${Math.round(48 * shade)},${Math.round(122 * shade)},${Math.round(38 * shade)})`);
+      lg.addColorStop(1, `rgb(${Math.round(78 * shade)},${Math.round(148 * shade)},${Math.round(48 * shade)})`);
+      g.fillStyle = lg;
       g.beginPath();
       g.moveTo(W * 0.5, y);
       g.quadraticCurveTo(W * 0.5 + dir * span * 0.55, y - 16, W * 0.5 + dir * span, y - 34);
@@ -1618,30 +1676,40 @@ function makeLeafClusterTex() {
   const c = document.createElement('canvas'); c.width = S; c.height = S;
   const g = c.getContext('2d');
   g.clearRect(0, 0, S, S);
-  // Draw dense overlapping realistic botanical leaves in a natural cluster
-  for (let i = 0; i < 190; i++) {
-    const a = (i / 190) * Math.PI * 2 + (i % 7) * 0.45;
-    const rad = Math.pow((i * 0.6180339) % 1, 0.55) * (S * 0.39);
+  // Subtle inner woody twigs for depth
+  g.strokeStyle = 'rgba(58,38,22,0.85)'; g.lineWidth = 4;
+  for (let t = 0; t < 6; t++) {
+    const a = (t / 6) * Math.PI * 2 + 0.4;
+    g.beginPath(); g.moveTo(S * 0.5, S * 0.5);
+    g.lineTo(S * 0.5 + Math.cos(a) * S * 0.24, S * 0.5 + Math.sin(a) * S * 0.24);
+    g.stroke();
+  }
+  // Dense overlapping botanical leaves with AO darkening near cluster center & sunlit outer leaves
+  for (let i = 0; i < 230; i++) {
+    const a = (i / 230) * Math.PI * 2 + (i % 7) * 0.45;
+    const radFrac = Math.pow((i * 0.6180339) % 1, 0.55);
+    const rad = radFrac * (S * 0.40);
     const lx = S * 0.5 + Math.cos(a) * rad;
     const ly = S * 0.5 + Math.sin(a) * rad;
-    const lw = 16 + (i % 5) * 3.5;
-    const lh = 28 + (i % 4) * 5.0;
+    const lw = 15 + (i % 5) * 3.4;
+    const lh = 26 + (i % 4) * 4.8;
     const rot = a + Math.sin(i * 1.7) * 0.8;
-    const shade = 0.72 + ((i * 17) % 100) / 100 * 0.42;
+    const ao = 0.62 + radFrac * 0.42;
+    const shade = ao * (0.78 + ((i * 17) % 100) / 100 * 0.36);
     g.save();
     g.translate(lx, ly);
     g.rotate(rot);
     const grd = g.createLinearGradient(0, -lh * 0.5, 0, lh * 0.5);
-    grd.addColorStop(0, `rgb(${Math.round(58 * shade)},${Math.round(128 * shade)},${Math.round(42 * shade)})`);
-    grd.addColorStop(0.55, `rgb(${Math.round(42 * shade)},${Math.round(102 * shade)},${Math.round(32 * shade)})`);
-    grd.addColorStop(1, `rgb(${Math.round(28 * shade)},${Math.round(74 * shade)},${Math.round(22 * shade)})`);
+    grd.addColorStop(0, `rgb(${Math.round(64 * shade)},${Math.round(136 * shade)},${Math.round(44 * shade)})`);
+    grd.addColorStop(0.55, `rgb(${Math.round(44 * shade)},${Math.round(106 * shade)},${Math.round(33 * shade)})`);
+    grd.addColorStop(1, `rgb(${Math.round(26 * shade)},${Math.round(72 * shade)},${Math.round(22 * shade)})`);
     g.fillStyle = grd;
     g.beginPath();
     g.moveTo(0, -lh * 0.52);
     g.bezierCurveTo(lw * 0.7, -lh * 0.2, lw * 0.65, lh * 0.28, 0, lh * 0.5);
     g.bezierCurveTo(-lw * 0.65, lh * 0.28, -lw * 0.7, -lh * 0.2, 0, -lh * 0.52);
     g.fill();
-    g.strokeStyle = `rgba(95,155,62,0.45)`;
+    g.strokeStyle = `rgba(105,165,68,0.48)`;
     g.lineWidth = 1.1;
     g.beginPath(); g.moveTo(0, -lh * 0.42); g.lineTo(0, lh * 0.42); g.stroke();
     g.restore();
@@ -1664,7 +1732,11 @@ function buildTrees() {
     colorize(new THREE.CylinderGeometry(0.06, 0.11, 1.6, 6).rotateZ(0.22).translate(-0.18, 4.35, 0.08), 0x4b331f),
   ];
   const trunkGeo = mergeGeometries(barkParts.map((g) => g.index ? g.toNonIndexed() : g));
-  const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.0 });
+  const barkTex = makeBarkTextures();
+  const trunkMat = new THREE.MeshStandardMaterial({
+    map: barkTex.map, normalMap: barkTex.normal, normalScale: new THREE.Vector2(1.25, 1.25),
+    vertexColors: true, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.0,
+  });
 
   const leafTex = makeLeafClusterTex();
   const leafCards = [];
