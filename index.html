@@ -2767,7 +2767,7 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
 // =====================================================================================
 // 100% GPU SNOW PARTICLES (0.0ms CPU cost per frame!)
 // =====================================================================================
-const SN = 1800, SB = 48;
+const SN = 2600, SB = 48;
 const snowSeed = new Float32Array(SN * 3);
 for (let i = 0; i < SN; i++) {
   snowSeed[i * 3] = Math.random() * 2 * SB;
@@ -2786,17 +2786,20 @@ const snowMat = new THREE.ShaderMaterial({
       vec3 p = position;
       float id = p.x * 13.7 + p.z * 7.3;
       float isMtn = smoothstep(uWater + 65.0, uWater + 150.0, uCam.y);
-      vRain = 1.0 - isMtn;
-      float fallSp = mix(15.0 + fract(id) * 6.0, 2.2 + fract(id) * 1.5, isMtn);
-      p.x += uTime * mix(2.8, 1.4, isMtn) + sin(uTime * 0.9 + id) * mix(0.2, 1.1, isMtn);
+      // Mix heavier falling snow (~65-88%) with small fine rain (~12-35%)
+      float rainChance = mix(0.35, 0.12, isMtn);
+      vRain = step(1.0 - rainChance, fract(id * 0.371));
+      float isSnow = 1.0 - vRain;
+      float fallSp = mix(17.5 + fract(id) * 6.5, 4.2 + fract(id) * 2.6, isSnow);
+      p.x += uTime * mix(2.6, 1.8, isSnow) + sin(uTime * 1.1 + id) * mix(0.15, 1.25, isSnow);
       p.y -= uTime * fallSp;
-      p.z += uTime * 0.8 + cos(uTime * 0.7 + id * 1.3) * mix(0.2, 1.1, isMtn);
+      p.z += uTime * 0.9 + cos(uTime * 0.85 + id * 1.3) * mix(0.15, 1.25, isSnow);
       vec3 box = vec3(${2 * SB}.0, 60.0, ${2 * SB}.0);
       vec3 rel = mod(p - uCam + box * 0.5, box) - box * 0.5;
       vec3 wp = uCam + rel;
       vec4 mv = modelViewMatrix * vec4(wp, 1.0);
       float dist = max(-mv.z, 1.0);
-      gl_PointSize = clamp(mix(32.0, 24.0, isMtn) * uPR / dist, 2.0, 10.0);
+      gl_PointSize = clamp(mix(19.0, 28.0, isSnow) * uPR / dist, 1.8, 10.5);
       vAlpha = smoothstep(64.0, 20.0, dist) * smoothstep(1.2, 3.5, dist);
       gl_Position = projectionMatrix * mv;
     }`,
@@ -2804,10 +2807,10 @@ const snowMat = new THREE.ShaderMaterial({
     uniform vec3 uCol; varying float vAlpha; varying float vRain;
     void main() {
       vec2 uv = gl_PointCoord - 0.5;
-      uv.x *= mix(1.0, 4.2, vRain);
+      uv.x *= mix(1.0, 5.2, vRain);
       float d = length(uv);
       if (d > 0.5) discard;
-      float a = smoothstep(0.5, 0.08, d) * vAlpha * mix(0.85, 0.42, vRain);
+      float a = smoothstep(0.5, 0.08, d) * vAlpha * mix(0.92, 0.34, vRain);
       gl_FragColor = vec4(uCol, a);
     }`,
 });
