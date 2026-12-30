@@ -1513,8 +1513,38 @@ function hasRail(i, s) {
 const TREE_GRID_N = 120;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
 const grassInstancedMeshes = [];
+const fernInstancedMeshes = [];
 const shrubBuckets = [];
 let shrubChunksMeta = null;
+
+function makePalmFrondTex() {
+  const W = 256, H = 512;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, W, H);
+  // Central stem
+  g.strokeStyle = '#3f6e26'; g.lineWidth = 5;
+  g.beginPath(); g.moveTo(W * 0.5, H); g.lineTo(W * 0.5, 16); g.stroke();
+  // Feathered palm leaflets
+  for (let i = 0; i < 34; i++) {
+    const t = i / 34;
+    const y = H * 0.94 - t * (H * 0.88);
+    const span = Math.sin(t * Math.PI * 0.92 + 0.12) * (W * 0.44);
+    const shade = 0.78 + (i % 4) * 0.08;
+    for (const dir of [-1, 1]) {
+      g.fillStyle = `rgb(${Math.round(42 * shade)},${Math.round(112 * shade)},${Math.round(38 * shade)})`;
+      g.beginPath();
+      g.moveTo(W * 0.5, y);
+      g.quadraticCurveTo(W * 0.5 + dir * span * 0.55, y - 16, W * 0.5 + dir * span, y - 34);
+      g.quadraticCurveTo(W * 0.5 + dir * span * 0.5, y - 4, W * 0.5, y + 6);
+      g.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
 
 function makeLeafClusterTex() {
   const S = 512;
@@ -1599,7 +1629,7 @@ function buildTrees() {
     roughness: 0.78, envMapIntensity: 0.22,
   });
 
-  // 2. High-Detail Coastal Palm Tree (7-segment curved trunk + coconuts + 10 arched 2-segment fronds)
+  // 2. High-Detail Coastal Palm Tree (7-segment curved trunk + coconuts + 10 arched feathered frond cards)
   const palmParts = [];
   for (let s = 0; s < 7; s++) {
     palmParts.push(colorize(new THREE.CylinderGeometry(0.15 - s * 0.012, 0.21 - s * 0.012, 1.05, 6).rotateZ(s * 0.045).translate(s * 0.12, 0.52 + s * 0.98, 0), 0x6b4c2e));
@@ -1609,14 +1639,26 @@ function buildTrees() {
     const ca = c * 2.1;
     palmParts.push(colorize(new THREE.IcosahedronGeometry(0.17, 1).translate(topX + Math.cos(ca) * 0.22, topY - 0.18, Math.sin(ca) * 0.22), 0x3f2a18));
   }
+  const palmTrunkGeo = mergeGeometries(palmParts.map((g) => g.index ? g.toNonIndexed() : g));
+  const palmFronds = [];
   for (let f = 0; f < 10; f++) {
     const a = (f / 10) * Math.PI * 2 + (f % 2) * 0.18;
-    const pitch = f % 2 === 0 ? 1.05 : 1.32;
-    const f1 = new THREE.ConeGeometry(0.46, 1.8, 4).scale(1.0, 1.0, 0.14).rotateX(pitch).rotateY(a).translate(topX + Math.sin(a) * 0.85, topY + (f % 2 === 0 ? 0.25 : 0.05), Math.cos(a) * 0.85);
-    const f2 = new THREE.ConeGeometry(0.36, 1.7, 4).scale(1.0, 1.0, 0.12).rotateX(pitch + 0.45).rotateY(a).translate(topX + Math.sin(a) * 2.1, topY - 0.35, Math.cos(a) * 2.1);
-    palmParts.push(colorize(f1, f % 2 === 0 ? 0x246628 : 0x327d31), colorize(f2, f % 2 === 0 ? 0x2f752f : 0x3e8c39));
+    const fg = new THREE.PlaneGeometry(1.45, 3.6, 1, 4);
+    const fp = fg.attributes.position;
+    for (let vi = 0; vi < fp.count; vi++) {
+      const y = fp.getY(vi) + 1.8, t = y / 3.6;
+      fp.setY(vi, t * 0.65 - t * t * 1.45);
+      fp.setZ(vi, y);
+    }
+    fg.computeVertexNormals();
+    fg.rotateX(f % 2 === 0 ? -0.18 : 0.08).rotateY(a).translate(topX, topY + 0.15, 0);
+    palmFronds.push(fg.toNonIndexed());
   }
-  const palmGeo = mergeGeometries(palmParts.map((g) => g.index ? g.toNonIndexed() : g));
+  const palmFrondGeo = mergeGeometries(palmFronds);
+  const palmFrondMat = new THREE.MeshStandardMaterial({
+    map: makePalmFrondTex(), alphaTest: 0.36, side: THREE.DoubleSide,
+    roughness: 0.76, envMapIntensity: 0.22,
+  });
 
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.80, flatShading: false, envMapIntensity: 0.15 });
   const COUNT = 3400, CHUNKS = 12, CSZ = SIZE / CHUNKS;
@@ -1669,12 +1711,15 @@ function buildTrees() {
   }
   for (const b of pBuckets) {
     if (!b.length) continue;
-    const im = new THREE.InstancedMesh(palmGeo, treeMat, b.length);
-    for (let k = 0; k < b.length; k++) im.setMatrixAt(k, b[k]);
-    im.computeBoundingSphere();
-    im.castShadow = true; im.receiveShadow = true;
-    im.matrixAutoUpdate = false; im.updateMatrix();
-    treesGroup.add(im);
+    const imTrunk = new THREE.InstancedMesh(palmTrunkGeo, trunkMat, b.length);
+    const imFronds = new THREE.InstancedMesh(palmFrondGeo, palmFrondMat, b.length);
+    for (let k = 0; k < b.length; k++) { imTrunk.setMatrixAt(k, b[k]); imFronds.setMatrixAt(k, b[k]); }
+    for (const im of [imTrunk, imFronds]) {
+      im.computeBoundingSphere();
+      im.castShadow = true; im.receiveShadow = true;
+      im.matrixAutoUpdate = false; im.updateMatrix();
+      treesGroup.add(im);
+    }
   }
   // Subdivided Curved 3D Grass Blades (upgraded live to Poly Haven grass_medium_01_1k.gltf once loaded)
   const bladeParts = [];
@@ -1711,33 +1756,37 @@ function buildTrees() {
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
     gBuckets[cz * CHUNKS + cx].push(m4.clone());
   }
-  for (const gb of gBuckets) {
+  for (let gi = 0; gi < gBuckets.length; gi++) {
+    const gb = gBuckets[gi];
     if (!gb.length) continue;
     const gm = new THREE.InstancedMesh(tuftGeo, tuftMat, gb.length);
     for (let k = 0; k < gb.length; k++) gm.setMatrixAt(k, gb[k]);
-    gm.computeBoundingSphere(); gm.matrixAutoUpdate = false; gm.updateMatrix();
+    gm.computeBoundingSphere(); gm.castShadow = false; gm.receiveShadow = true;
+    gm.matrixAutoUpdate = false; gm.updateMatrix();
+    const cx = (gi % CHUNKS + 0.5) * CSZ - HALF, cz = (Math.floor(gi / CHUNKS) + 0.5) * CSZ - HALF;
+    gm.userData.cx = cx; gm.userData.cz = cz;
     treesGroup.add(gm);
     grassInstancedMeshes.push(gm);
   }
 }
 
-// Stream in Poly Haven CC0 photorealistic 3D Grass (grass_medium_01) & Shrubs (shrub_01)
+// Stream in Poly Haven CC0 photorealistic 3D Grass (grass_medium_02: 272 KB, ~714 tris) & Ferns (fern_02: 176 KB, ~2.3k tris)
 function loadRealFoliageAssets() {
-  gltfLoader.load('https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/grass_medium_01/grass_medium_01_1k.gltf', (gltf) => {
+  gltfLoader.load('https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/grass_medium_02/grass_medium_02_1k.gltf', (gltf) => {
     const parts = [];
     let grassMat = null;
     gltf.scene.traverse((ch) => {
-      if (ch.isMesh && ch.geometry && parts.length < 3) {
+      if (ch.isMesh && ch.geometry && parts.length < 2) {
         const g = ch.geometry.clone();
-        g.scale(1.65, 1.85, 1.65);
+        g.scale(1.9, 2.2, 1.9);
         parts.push(g.index ? g.toNonIndexed() : g);
         if (!grassMat && ch.material) {
           grassMat = ch.material.clone();
-          grassMat.alphaTest = 0.34;
+          grassMat.alphaTest = 0.32;
           grassMat.transparent = false;
           grassMat.side = THREE.DoubleSide;
-          grassMat.roughness = 0.82;
-          grassMat.envMapIntensity = 0.22;
+          grassMat.roughness = 0.80;
+          grassMat.envMapIntensity = 0.20;
         }
       }
     });
@@ -1747,29 +1796,41 @@ function loadRealFoliageAssets() {
       for (const gm of grassInstancedMeshes) {
         gm.geometry = mergedGrass;
         gm.material = grassMat;
+        gm.castShadow = false;
         gm.computeBoundingSphere();
       }
     }
   }, undefined, () => {});
 
-  gltfLoader.load('https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/shrub_01/shrub_01_1k.gltf', (gltf) => {
-    const meshes = [];
+  gltfLoader.load('https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/fern_02/fern_02_1k.gltf', (gltf) => {
+    const parts = [];
+    let fernMat = null;
     gltf.scene.traverse((ch) => {
-      if (ch.isMesh && ch.geometry) {
-        const m = ch.material.clone();
-        m.alphaTest = 0.35; m.transparent = false; m.side = THREE.DoubleSide; m.envMapIntensity = 0.25;
-        meshes.push({ geo: ch.geometry, mat: m });
+      if (ch.isMesh && ch.geometry && parts.length < 2) {
+        const g = ch.geometry.clone();
+        g.scale(1.45, 1.45, 1.45);
+        parts.push(g.index ? g.toNonIndexed() : g);
+        if (!fernMat && ch.material) {
+          fernMat = ch.material.clone();
+          fernMat.alphaTest = 0.35; fernMat.transparent = false; fernMat.side = THREE.DoubleSide; fernMat.envMapIntensity = 0.22;
+        }
       }
     });
-    for (const sb of shrubBuckets) {
+    if (!parts.length || !fernMat) return;
+    const fernGeo = mergeGeometries(parts);
+    fernGeo.computeBoundingSphere();
+    const { CHUNKS, CSZ } = shrubChunksMeta;
+    for (let si = 0; si < shrubBuckets.length; si++) {
+      const sb = shrubBuckets[si];
       if (!sb.length) continue;
-      for (const { geo, mat } of meshes) {
-        const im = new THREE.InstancedMesh(geo, mat, sb.length);
-        for (let k = 0; k < sb.length; k++) im.setMatrixAt(k, sb[k]);
-        im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true;
-        im.matrixAutoUpdate = false; im.updateMatrix();
-        treesGroup.add(im);
-      }
+      const im = new THREE.InstancedMesh(fernGeo, fernMat, sb.length);
+      for (let k = 0; k < sb.length; k++) im.setMatrixAt(k, sb[k]);
+      im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true;
+      im.matrixAutoUpdate = false; im.updateMatrix();
+      im.userData.cx = (si % CHUNKS + 0.5) * CSZ - HALF;
+      im.userData.cz = (Math.floor(si / CHUNKS) + 0.5) * CSZ - HALF;
+      treesGroup.add(im);
+      fernInstancedMeshes.push(im);
     }
   }, undefined, () => {});
 }
@@ -4815,7 +4876,18 @@ function loopStep() {
     if (started) { interactTraffic(dt); updateCops(dt); }
     updateCamera(dt);
     updateSpray(dt);
-    if ((frameIdx & 3) === 0) updateLamps();
+    if ((frameIdx & 3) === 0) {
+      updateLamps();
+      const gx = car.x, gz = car.z;
+      for (let i = 0; i < grassInstancedMeshes.length; i++) {
+        const gm = grassInstancedMeshes[i];
+        gm.visible = ((gm.userData.cx - gx) ** 2 + (gm.userData.cz - gz) ** 2) < 160000;
+      }
+      for (let i = 0; i < fernInstancedMeshes.length; i++) {
+        const fm = fernInstancedMeshes[i];
+        fm.visible = ((fm.userData.cx - gx) ** 2 + (fm.userData.cz - gz) ** 2) < 160000;
+      }
+    }
   }
   updateRemotes(dt, rawDt);
 
