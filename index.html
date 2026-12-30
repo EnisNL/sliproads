@@ -1130,7 +1130,7 @@ function buildRoadMesh() {
 
   // Split road & guardrails into 48 frustum-culled chunks with 3D cross-road camber & surface displacement
   const RCHUNKS = 48, RSUB = 4;
-  const skirtMat = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.92, metalness: 0.05 });
+  const skirtMat = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.94, metalness: 0.02, envMapIntensity: 0.05 });
   for (let c = 0; c < RCHUNKS; c++) {
     const k0 = Math.floor((c / RCHUNKS) * M), k1 = Math.floor(((c + 1) / RCHUNKS) * M);
     const pos = [], uv = [], idx = [];
@@ -1208,8 +1208,9 @@ function buildRoadMesh() {
           if (s === 0) sh.moveTo(x, y); else sh.lineTo(x, y);
         }
         const pg = new THREE.ShapeGeometry(sh, 1).rotateX(-Math.PI / 2);
+        pg.rotateX(-Math.atan2(RY[(i + 1) % M] - RY[i], SP));
         pg.rotateY(Math.atan2(TX[i], TZ[i]));
-        pg.translate(px, py, pz);
+        pg.translate(px, py - 0.015, pz);
         pShapeParts.push(pg.toNonIndexed());
         break;
       }
@@ -1223,9 +1224,9 @@ function buildRoadMesh() {
     scene.add(pMesh);
   }
 
-  // Continuous galvanized steel highway guardrails with open dirt pull-off gaps (chunked & frustum-culled)
+  // Continuous galvanized steel highway guardrails with grounded I-beam posts
   const railMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa3ad, metalness: 0.85, roughness: 0.35, side: THREE.DoubleSide,
+    color: 0x9aa3ad, metalness: 0.85, roughness: 0.35, envMapIntensity: 1.2, side: THREE.DoubleSide,
   });
   envMats.push(railMat);
   for (let c = 0; c < RCHUNKS; c++) {
@@ -1248,7 +1249,7 @@ function buildRoadMesh() {
           continue;
         }
         if (runStart < 0) { runStart = rOff; runCount = 0; }
-        const off = (roadWidthAt(i) / 2 + 0.85) * s;
+        const off = (roadWidthAt(i) / 2 + 0.35) * s;
         const x = RX[i] + NX[i] * off, z = RZ[i] + NZ[i] * off, y = RY[i];
         railPos.push(x, y + 0.48, z, x, y + 0.86, z);
         rOff += 2; runCount++;
@@ -1272,15 +1273,15 @@ function buildRoadMesh() {
     railMesh.matrixAutoUpdate = false; railMesh.updateMatrix();
     scene.add(railMesh);
   }
-  // Instanced Hard-Surface Guardrail I-Beam Posts & Spacer Blocks
+  // Instanced Hard-Surface Guardrail I-Beam Posts & Spacer Blocks (deeply anchored into shoulder so they never float)
   const postPartGeo = mergeGeometries([
-    new THREE.BoxGeometry(0.14, 0.92, 0.12).translate(0, 0.44, 0),
+    new THREE.BoxGeometry(0.14, 1.85, 0.12).translate(0, -0.05, 0),
     new THREE.BoxGeometry(0.22, 0.28, 0.18).translate(0, 0.68, -0.06),
   ].map((g) => g.index ? g.toNonIndexed() : g));
   const railPostMats = [], pm4 = new THREE.Matrix4(), pq = new THREE.Quaternion(), ps = new THREE.Vector3(1, 1, 1), pp = new THREE.Vector3(), pup = new THREE.Vector3(0, 1, 0);
   for (let i = 0; i < M; i += 4) for (const s of [-1, 1]) {
     if (!hasRail(i, s)) continue;
-    const off = (roadWidthAt(i) / 2 + 0.92) * s;
+    const off = (roadWidthAt(i) / 2 + 0.42) * s;
     pq.setFromAxisAngle(pup, Math.atan2(NX[i] * s, NZ[i] * s));
     pm4.compose(pp.set(RX[i] + NX[i] * off, RY[i], RZ[i] + NZ[i] * off), pq, ps);
     railPostMats.push(pm4.clone());
