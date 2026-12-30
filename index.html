@@ -1766,7 +1766,7 @@ function loadRealFoliageAssets() {
       for (const { geo, mat } of meshes) {
         const im = new THREE.InstancedMesh(geo, mat, sb.length);
         for (let k = 0; k < sb.length; k++) im.setMatrixAt(k, sb[k]);
-        im.computeBoundingSphere(); im.castShadow = true; im.receiveShadow = true;
+        im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true;
         im.matrixAutoUpdate = false; im.updateMatrix();
         treesGroup.add(im);
       }
@@ -2439,6 +2439,7 @@ function attachFerrariToCar(g, bodyGroup, paint, isPlayer, spec) {
   clone.traverse((ch) => {
     if (!ch.isMesh) return;
     ch.castShadow = isPlayer;
+    ch.frustumCulled = true;
     const matName = ch.material ? ch.material.name : '';
     if (matName === 'Body_Color' || matName === 'body' || ch.name === 'body') {
       ch.material = paint;
@@ -2470,6 +2471,7 @@ function attachFerrariToCar(g, bodyGroup, paint, isPlayer, spec) {
   bodyGroup.add(clone);
   g.userData.wheels = wheels;
   g.userData.pivots = pivots;
+  g.userData.lod0 = bodyGroup;
 }
 
 function loadRealCarModel() {
@@ -2578,6 +2580,17 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
   g.userData.paint = paint;
   g.userData.head = head; g.userData.tail = tail; g.userData.flames = flames;
   g.userData.flameLight = flameLight; g.userData.neonMat = neonMat; g.userData.neonLight = neonLight;
+  if (!isPlayer) {
+    const lod1 = new THREE.Group();
+    const addL1 = (geo, mat) => { const m = new THREE.Mesh(geo, mat); lod1.add(m); };
+    addL1(CAR_GEOS.paint, paint);
+    addL1(CAR_GEOS.glass, SHARED_CAR_MATS.glass);
+    addL1(CAR_GEOS.head, head);
+    addL1(CAR_GEOS.tail, tail);
+    lod1.visible = false;
+    g.add(lod1);
+    g.userData.lod1 = lod1;
+  }
   return g;
 }
 
@@ -2791,9 +2804,15 @@ function updateTraffic(dt) {
     t.h = Math.atan2(lerp(TX[i], TX[j], f) * t.dir, lerp(TZ[i], TZ[j], f) * t.dir);
     t.mesh.position.set(t.x, y, t.z);
     t.mesh.rotation.set(-Math.atan2((RY[j] - RY[i]) * t.dir, SP), t.h, 0, 'YXZ');
-    const vis = (t.x - car.x) ** 2 + (t.z - car.z) ** 2 < 1000000;
+    const dSq = (t.x - car.x) ** 2 + (t.z - car.z) ** 2;
+    const vis = dSq < 176400; // 420m max draw distance
     t.mesh.visible = vis;
-    if (vis) for (const w of t.mesh.userData.wheels) w.rotation.x += t.speed * dt / 0.36;
+    if (vis) {
+      const near = dSq < 12100; // 110m LOD0 (ferrari.glb) vs LOD1 (4-mesh proxy)
+      const ud = t.mesh.userData;
+      if (ud.lod0 && ud.lod1) { ud.lod0.visible = near; ud.lod1.visible = !near; }
+      if (near) for (const w of ud.wheels) w.rotation.x += t.speed * dt / 0.36;
+    }
   }
 }
 
@@ -3026,17 +3045,26 @@ function updateCops(dt) {
     }
   }
 
-  // Choose nearest alive target (self or alive remote friends)
-  const targets = [];
-  if (!busted) targets.push({ x: car.x, z: car.z, self: true });
+  // Choose nearest alive target (self or alive remote friends) with zero per-frame allocations
+  let tLen = 0;
+  if (!busted) {
+    if (!_copTargets[tLen]) _copTargets[tLen] = { x: 0, z: 0, self: true };
+    _copTargets[tLen].x = car.x; _copTargets[tLen].z = car.z; _copTargets[tLen].self = true;
+    tLen++;
+  }
   for (const r of remotes.values()) {
-    if (r.alive !== false) targets.push({ x: r.mesh.position.x, z: r.mesh.position.z, self: false });
+    if (r.alive !== false) {
+      if (!_copTargets[tLen]) _copTargets[tLen] = { x: 0, z: 0, self: false };
+      _copTargets[tLen].x = r.mesh.position.x; _copTargets[tLen].z = r.mesh.position.z; _copTargets[tLen].self = false;
+      tLen++;
+    }
   }
   for (let k = 0; k < cops.length; k++) {
     const c = cops[k];
-    if (!targets.length) continue;
-    let tgt = targets[0], bestD = 1e18;
-    for (const tg of targets) {
+    if (!tLen) continue;
+    let tgt = _copTargets[0], bestD = 1e18;
+    for (let ti = 0; ti < tLen; ti++) {
+      const tg = _copTargets[ti];
       const d = (tg.x - c.x) ** 2 + (tg.z - c.z) ** 2;
       if (d < bestD) { bestD = d; tgt = tg; }
     }
@@ -3055,7 +3083,15 @@ function updateCops(dt) {
     c.y = groundHeight(c.x, c.z);
     c.mesh.position.set(c.x, c.y, c.z);
     c.mesh.rotation.set(0, c.h, 0, 'YXZ');
-    for (const w of c.mesh.userData.wheels) w.rotation.x += c.speed * dt / 0.36;
+    const cDistSq = (c.x - car.x) ** 2 + (c.z - car.z) ** 2;
+    const cVis = cDistSq < 176400;
+    c.mesh.visible = cVis;
+    if (cVis) {
+      const cNear = cDistSq < 12100;
+      const cud = c.mesh.userData;
+      if (cud.lod0 && cud.lod1) { cud.lod0.visible = cNear; cud.lod1.visible = !cNear; }
+      if (cNear) for (const w of cud.wheels) w.rotation.x += c.speed * dt / 0.36;
+    }
 
     if (c.hitCool > 0) c.hitCool -= dt;
     // Solid OBB collision (cop never passes through player) + 6s per-cop hit cooldown
@@ -3091,7 +3127,8 @@ function updateCops(dt) {
               busted = true;
               if (score >= 10) { recordTopScore(score); if (score > bestScore) bestScore = Math.floor(score); saveProfile(); }
               score = 0; combo = 1; comboTimer = 0;
-              const anyFriendAlive = Array.from(remotes.values()).some((r) => r.alive !== false);
+              let anyFriendAlive = false;
+              for (const r of remotes.values()) { if (r.alive !== false) { anyFriendAlive = true; break; } }
               $('gameOverOverlay').classList.add('open');
               if (!anyFriendAlive) {
                 allBustedTimer = 3.0;
@@ -3108,7 +3145,8 @@ function updateCops(dt) {
     }
   }
   if (busted && allBustedTimer <= 0) {
-    const anyFriendAlive = Array.from(remotes.values()).some((r) => r.alive !== false);
+    let anyFriendAlive = false;
+    for (const r of remotes.values()) { if (r.alive !== false) { anyFriendAlive = true; break; } }
     if (!anyFriendAlive) {
       allBustedTimer = 3.0;
       $('gameOverSub').textContent = 'ALL BUSTED — RESTARTING…';
@@ -3116,7 +3154,8 @@ function updateCops(dt) {
   }
 }
 
-let turnSig = 0; // -1 left (Q), 0 off, 1 right (E)
+let turnSig = 0, _prevSigL = '', _prevSigR = ''; // -1 left (Q), 0 off, 1 right (E)
+const _copTargets = [];
 function updatePlayer(dt) {
   if (busted || (gameMode === 'trouble' && troubleCountdown > 0)) return;
   const fX = Math.sin(car.heading), fZ = Math.cos(car.heading);
@@ -3294,8 +3333,9 @@ function updatePlayer(dt) {
   const sigOnL = turnSig === -1 && blink, sigOnR = turnSig === 1 && blink;
   if (ud.sigLMat) ud.sigLMat.emissiveIntensity = sigOnL ? 12 : (turnSig === -1 ? 0.3 : 0);
   if (ud.sigRMat) ud.sigRMat.emissiveIntensity = sigOnR ? 12 : (turnSig === 1 ? 0.3 : 0);
-  $('sigIndL').style.opacity = sigOnL ? '1' : '0.15';
-  $('sigIndR').style.opacity = sigOnR ? '1' : '0.15';
+  const opL = sigOnL ? '1' : '0.15', opR = sigOnR ? '1' : '0.15';
+  if (opL !== _prevSigL) { $('sigIndL').style.opacity = opL; _prevSigL = opL; }
+  if (opR !== _prevSigR) { $('sigIndR').style.opacity = opR; _prevSigR = opR; }
 
   // Exhaust fire: triggers on upshifts, high-RPM throttle lift, redline pops, and handbrake drifts!
   const thrN = thr ? 1 : 0;
@@ -3395,7 +3435,8 @@ function updateCamera(dt) {
     return;
   }
   if (busted) {
-    const aliveRemote = Array.from(remotes.values()).find((r) => r.alive !== false);
+    let aliveRemote = null;
+    for (const r of remotes.values()) { if (r.alive !== false) { aliveRemote = r; break; } }
     if (aliveRemote) {
       const rp = aliveRemote.mesh.position;
       camera.position.set(rp.x - 6, rp.y + 3.2, rp.z - 6);
@@ -3984,23 +4025,22 @@ function playBackfire() {
   if (now - lastBackfire < 90) return;
   lastBackfire = now;
   const ctx = audio.ctx, t = ctx.currentTime;
-  // Punchy exhaust bang (pitch drop) + filtered crackle noise burst
-  const osc = ctx.createOscillator(), og = ctx.createGain();
+  const osc = ctx.createOscillator();
   osc.type = 'triangle';
   osc.frequency.setValueAtTime(145 + Math.random() * 45, t);
   osc.frequency.exponentialRampToValueAtTime(34, t + 0.11);
-  og.gain.setValueAtTime(0.28, t);
-  og.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
-  osc.connect(og); og.connect(ctx.destination);
+  audio.bfOg.gain.cancelScheduledValues(t);
+  audio.bfOg.gain.setValueAtTime(0.28, t);
+  audio.bfOg.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+  osc.connect(audio.bfOg);
   osc.start(t); osc.stop(t + 0.14);
 
-  const nLen = Math.floor(ctx.sampleRate * 0.12);
-  const nb = ctx.createBuffer(1, nLen, ctx.sampleRate), nd = nb.getChannelData(0);
-  for (let i = 0; i < nLen; i++) nd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (nLen * 0.3));
-  const ns = ctx.createBufferSource(); ns.buffer = nb;
-  const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 850 + Math.random() * 500; nf.Q.value = 0.9;
-  const ng = ctx.createGain(); ng.gain.setValueAtTime(0.22, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-  ns.connect(nf); nf.connect(ng); ng.connect(ctx.destination);
+  const ns = ctx.createBufferSource(); ns.buffer = audio.bfBuf;
+  audio.bfFilter.frequency.setValueAtTime(850 + Math.random() * 500, t);
+  audio.bfNg.gain.cancelScheduledValues(t);
+  audio.bfNg.gain.setValueAtTime(0.22, t);
+  audio.bfNg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+  ns.connect(audio.bfFilter);
   ns.start(t);
 }
 function applyCarSound() {
@@ -4038,8 +4078,16 @@ function initAudio() {
   tb.connect(tbg); tbg.connect(ctx.destination);
   ns.connect(nf); nf.connect(ng); ng.connect(ctx.destination);
   sr.connect(srf); srf.connect(srg); srg.connect(ctx.destination);
+  // Pre-baked backfire noise buffer + reusable audio filter/gain nodes (zero per-shot allocations)
+  const bfLen = Math.floor(ctx.sampleRate * 0.12);
+  const bfBuf = ctx.createBuffer(1, bfLen, ctx.sampleRate), bfd = bfBuf.getChannelData(0);
+  for (let i = 0; i < bfLen; i++) bfd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bfLen * 0.3));
+  const bfOg = ctx.createGain(); bfOg.gain.value = 0; bfOg.connect(ctx.destination);
+  const bfFilter = ctx.createBiquadFilter(); bfFilter.type = 'bandpass'; bfFilter.frequency.value = 950; bfFilter.Q.value = 0.9;
+  const bfNg = ctx.createGain(); bfNg.gain.value = 0;
+  bfFilter.connect(bfNg); bfNg.connect(ctx.destination);
   o1.start(); o2.start(); tb.start(); ns.start(); sr.start();
-  audio = { ctx, o1, o2, g2, f, g, tb, tbg, nf, ng, sr, srg };
+  audio = { ctx, o1, o2, g2, f, g, tb, tbg, nf, ng, sr, srg, bfBuf, bfOg, bfFilter, bfNg };
   applyCarSound();
 }
 function updateAudio() {
