@@ -500,15 +500,15 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 // =====================================================================================
 const CFG = {
   fpsCap: 60,         // locked 60 FPS by default (changeable in Graphics [P])
-  resScale: 0.75,     // crisp & fast for 60 FPS
+  resScale: 0.72,     // crisp & fast for smooth 60 FPS
   maxDPR: 1.0,
   far: 1100,
   fog: true,
   fogScale: 0.25,
   refl: true,
-  reflScale: 0.45,    // crisp 45%-res planar water reflections
-  reflSkip: 1,        // updated every 2nd frame (<1ms because foliage is hidden in refl)
-  shadowSkip: 4,
+  reflScale: 0.42,    // crisp planar water reflections
+  reflSkip: 2,        // updated every 3rd frame
+  shadowSkip: 5,      // shadows updated every 6th frame for max FPS
   blur: true,
   blurAmt: 1.0,
   bloom: true,
@@ -991,60 +991,33 @@ function makeRoadTextures() {
   const c = cv.getContext('2d');
   const rv = document.createElement('canvas'); rv.width = W; rv.height = H;
   const r = rv.getContext('2d');
-  // Damp weathered concrete base (roughness ~ 0.72 -> soft, subtle blurry reflection on normal road)
-  c.fillStyle = '#363a42'; c.fillRect(0, 0, W, H);
-  r.fillStyle = 'rgb(184,184,184)'; r.fillRect(0, 0, W, H);
+  // Sleek wet asphalt base (reflects car, sky & lights evenly across the whole road)
+  c.fillStyle = '#2c3038'; c.fillRect(0, 0, W, H);
+  r.fillStyle = 'rgb(96,96,96)'; r.fillRect(0, 0, W, H);
   for (let k = 0; k < 11000; k++) {
-    const g = 40 + Math.random() * 44 | 0, x = Math.random() * W, y = Math.random() * H;
+    const g = 34 + Math.random() * 38 | 0, x = Math.random() * W, y = Math.random() * H;
     c.fillStyle = `rgba(${g},${g + 2},${g + 6},0.55)`; c.fillRect(x, y, 2, 2);
-    const rr = 165 + Math.random() * 50 | 0; r.fillStyle = `rgb(${rr},${rr},${rr})`; r.fillRect(x, y, 2, 2);
+    const rr = 80 + Math.random() * 44 | 0; r.fillStyle = `rgb(${rr},${rr},${rr})`; r.fillRect(x, y, 2, 2);
   }
   // Concrete slab expansion joints
   c.fillStyle = 'rgba(14,16,20,0.55)';
-  r.fillStyle = 'rgb(230,230,230)';
+  r.fillStyle = 'rgb(160,160,160)';
   for (let y = 0; y < H; y += 128) { c.fillRect(16, y, W - 32, 2); r.fillRect(16, y, W - 32, 2); }
-  // Warm dirt/sand shoulders (Dirt) + dark matte tire-rubber tracks (Rubber) + mirror puddles (Metal Glow)
+  // Warm dirt/sand shoulders + dark satin tire-rubber tracks
   const eg = c.createLinearGradient(0, 0, W, 0);
   eg.addColorStop(0, 'rgba(130,112,86,0.95)'); eg.addColorStop(0.07, 'rgba(110,94,72,0.45)'); eg.addColorStop(0.14, 'rgba(110,94,72,0)');
   eg.addColorStop(0.86, 'rgba(110,94,72,0)'); eg.addColorStop(0.93, 'rgba(110,94,72,0.45)'); eg.addColorStop(1, 'rgba(130,112,86,0.95)');
   c.fillStyle = eg; c.fillRect(0, 0, W, H);
-  // Dirt rough edges
-  r.fillStyle = 'rgb(240,240,240)'; r.fillRect(0, 0, 18, H); r.fillRect(W - 18, 0, 18, H);
-  // Rubber tire tracks (dark matte-satin rubber)
+  r.fillStyle = 'rgb(225,225,225)'; r.fillRect(0, 0, 18, H); r.fillRect(W - 18, 0, 18, H);
   for (const x of [52, 84, 172, 204]) {
     const tg = c.createLinearGradient(x - 18, 0, x + 18, 0);
     tg.addColorStop(0, 'rgba(8,10,14,0)'); tg.addColorStop(0.5, 'rgba(14,16,20,0.72)'); tg.addColorStop(1, 'rgba(8,10,14,0)');
     c.fillStyle = tg; c.fillRect(x - 18, 0, 36, H);
     const rg = r.createLinearGradient(x - 18, 0, x + 18, 0);
-    rg.addColorStop(0, 'rgba(140,140,140,0)'); rg.addColorStop(0.5, 'rgba(155,155,155,0.92)'); rg.addColorStop(1, 'rgba(140,140,140,0)');
+    rg.addColorStop(0, 'rgba(85,85,85,0)'); rg.addColorStop(0.5, 'rgba(72,72,72,0.92)'); rg.addColorStop(1, 'rgba(85,85,85,0)');
     r.fillStyle = rg; r.fillRect(x - 18, 0, 36, H);
   }
-  // Fewer, larger organic irregularly shaped mirror-smooth water puddles
   ROAD_PUDDLES.length = 0;
-  for (let k = 0; k < 18; k++) {
-    const px = 36 + Math.random() * (W - 72), py = Math.random() * H, pr = 24 + Math.random() * 34;
-    const p1 = Math.random() * 6.28, p2 = Math.random() * 6.28, p3 = Math.random() * 6.28;
-    ROAD_PUDDLES.push({ u: px / W, v: 1 - py / H, r: pr / H, rMax: (pr * 1.15) / H, p1, p2, p3 });
-    const traceOrganic = (ctx, ox, oy, scale) => {
-      ctx.beginPath();
-      for (let s = 0; s <= 24; s++) {
-        const a = (s / 24) * Math.PI * 2;
-        const rad = pr * scale * (0.72 + 0.20 * Math.sin(3 * a + p1) + 0.14 * Math.cos(5 * a + p2) + 0.08 * Math.sin(2 * a + p3));
-        const x = ox + Math.cos(a) * rad * 0.72, y = oy + Math.sin(a) * rad;
-        if (s === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-      }
-      ctx.closePath();
-    };
-    for (const wy of [py, py - H, py + H]) {
-      if (wy < -pr * 1.3 || wy > H + pr * 1.3) continue;
-      const pg = r.createRadialGradient(px, wy, 0, px, wy, pr * 1.1);
-      pg.addColorStop(0, 'rgba(2,2,2,0.99)'); pg.addColorStop(0.75, 'rgba(4,4,4,0.95)'); pg.addColorStop(1, 'rgba(4,4,4,0)');
-      r.fillStyle = pg; traceOrganic(r, px, wy, 1.0); r.fill();
-      const cg = c.createRadialGradient(px, wy, 0, px, wy, pr * 1.1);
-      cg.addColorStop(0, 'rgba(8,18,28,0.58)'); cg.addColorStop(0.8, 'rgba(14,26,38,0.35)'); cg.addColorStop(1, 'rgba(14,26,38,0)');
-      c.fillStyle = cg; traceOrganic(c, px, wy, 1.0); c.fill();
-    }
-  }
   c.fillStyle = '#ebebe2';
   c.fillRect(14, 0, 5, H); c.fillRect(237, 0, 5, H);
   c.fillStyle = '#f5c542';
@@ -1083,50 +1056,43 @@ function makeRoadTextures() {
 
 const RIPPLE_N = 8;
 const rippleUniforms = Array.from({ length: RIPPLE_N }, () => new THREE.Vector4(0, 0, 1, 0));
+const rippleDirUniforms = Array.from({ length: RIPPLE_N }, () => new THREE.Vector2(0, 1));
 
 const lamps = [];
 let lampHeadMat, chevronMat, roadMat = null, puddleWaterMat = null;
 function buildRoadMesh() {
   const tex = makeRoadTextures();
-  roadMat = new THREE.MeshStandardMaterial({
-    map: tex.map, roughnessMap: tex.rough, normalMap: tex.normal, normalScale: new THREE.Vector2(0.85, 0.85),
-    roughness: 1.0, metalness: 0.10, envMapIntensity: 1.75,
+  roadMat = new THREE.MeshPhysicalMaterial({
+    map: tex.map, roughnessMap: tex.rough, normalMap: tex.normal, normalScale: new THREE.Vector2(0.75, 0.75),
+    roughness: 0.78, metalness: 0.16, clearcoat: 0.72, clearcoatRoughness: 0.08, envMapIntensity: 2.6,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
-  puddleWaterMat = new THREE.MeshStandardMaterial({
-    color: 0x0b1622, roughness: 0.012, metalness: 0.18, envMapIntensity: 2.8,
-    transparent: true, opacity: 0.46, depthWrite: false,
-    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-  });
-  const rippleOnBeforeCompile = (isPuddleMesh) => (shader) => {
+  roadMat.onBeforeCompile = (shader) => {
     shader.uniforms.uRipples = { value: rippleUniforms };
-    shader.uniforms.uTime = fogMat.uniforms.time;
+    shader.uniforms.uRippleDirs = { value: rippleDirUniforms };
     shader.vertexShader = 'varying vec3 vRoadWPos;\n' +
       shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = 'uniform vec4 uRipples[8];\nuniform float uTime;\nvarying vec3 vRoadWPos;\n' +
+    shader.fragmentShader = 'uniform vec4 uRipples[8];\nuniform vec2 uRippleDirs[8];\nvarying vec3 vRoadWPos;\n' +
       shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        float puddleMask = ${isPuddleMesh ? '1.0' : '1.0 - smoothstep(0.06, 0.22, roughnessFactor)'};
-        if (puddleMask > 0.01) {
-          ${isPuddleMesh ? 'float wr = sin(vRoadWPos.x * 9.0 + uTime * 3.2) * cos(vRoadWPos.z * 9.0 - uTime * 2.6) * 0.025; normal = normalize(normal + (viewMatrix * vec4(wr, 0.0, wr, 0.0)).xyz);' : ''}
-          for (int i = 0; i < 8; i++) {
-            vec4 rp = uRipples[i];
-            if (rp.w > 0.5) {
-              vec2 dVec = vRoadWPos.xz - rp.xy;
-              float d = length(dVec);
-              if (d < 3.6) {
-                float ringR = 0.22 + rp.z * 4.4;
-                float env = exp(-pow((d - ringR) * 3.6, 2.0)) * (1.0 - rp.z / 0.65);
-                float wave = sin((d - ringR) * 15.0) * env * puddleMask;
-                vec2 dir = dVec / max(d, 0.001);
-                normal = normalize(normal + (viewMatrix * vec4(dir.x, 0.0, dir.y, 0.0)).xyz * wave * 0.85);
-              }
+        for (int i = 0; i < 8; i++) {
+          vec4 rp = uRipples[i];
+          if (rp.w > 0.5) {
+            vec2 dVec = vRoadWPos.xz - rp.xy;
+            vec2 fwd = uRippleDirs[i];
+            vec2 perp = vec2(-fwd.y, fwd.x);
+            float along = abs(dot(dVec, fwd));
+            float across = abs(dot(dVec, perp));
+            float lineD = along * 1.9 + across * 0.22;
+            if (lineD < 3.4) {
+              float wavePos = 0.18 + rp.z * 4.2;
+              float env = exp(-pow((lineD - wavePos) * 4.0, 2.0)) * (1.0 - rp.z / 0.65);
+              float wave = sin((lineD - wavePos) * 16.0) * env;
+              normal = normalize(normal + (viewMatrix * vec4(fwd.x, 0.0, fwd.y, 0.0)).xyz * wave * 0.65);
             }
           }
         }`);
   };
-  roadMat.onBeforeCompile = rippleOnBeforeCompile(false);
-  puddleWaterMat.onBeforeCompile = rippleOnBeforeCompile(true);
-  envMats.push(roadMat, puddleWaterMat);
+  envMats.push(roadMat);
 
   // Split road & guardrails into 48 frustum-culled chunks with 3D cross-road camber & surface displacement
   const RCHUNKS = 48, RSUB = 4;
@@ -1184,44 +1150,6 @@ function buildRoadMesh() {
     rm.receiveShadow = true;
     rm.matrixAutoUpdate = false; rm.updateMatrix();
     scene.add(rm);
-  }
-
-  // 3D Raised Water-Meniscus Puddle Meshes along road (purely visual, road hitbox untouched!)
-  const pShapeParts = [];
-  for (let i = 4; i < M - 4; i += 14) {
-    const v = (((i * SP / 40) % 1) + 1) % 1;
-    const w = roadWidthAt(i);
-    for (let pi = 0; pi < ROAD_PUDDLES.length; pi++) {
-      const pd = ROAD_PUDDLES[pi];
-      let dv = Math.abs(v - pd.v);
-      if (dv > 0.5) dv = 1 - dv;
-      if (dv < 0.032) {
-        const lat = (pd.u - 0.5) * w;
-        const px = RX[i] + NX[i] * lat, pz = RZ[i] + NZ[i] * lat;
-        const py = RY[i] + 0.055 + (1 - ((pd.u * 2 - 1) ** 2)) * 0.045;
-        const sh = new THREE.Shape();
-        const radScale = pd.r * 36;
-        for (let s = 0; s <= 16; s++) {
-          const a = (s / 16) * Math.PI * 2;
-          const rr = radScale * (0.72 + 0.20 * Math.sin(3 * a + pd.p1) + 0.14 * Math.cos(5 * a + pd.p2) + 0.08 * Math.sin(2 * a + pd.p3));
-          const x = Math.cos(a) * rr * 0.72, y = Math.sin(a) * rr;
-          if (s === 0) sh.moveTo(x, y); else sh.lineTo(x, y);
-        }
-        const pg = new THREE.ShapeGeometry(sh, 1).rotateX(-Math.PI / 2);
-        pg.rotateX(-Math.atan2(RY[(i + 1) % M] - RY[i], SP));
-        pg.rotateY(Math.atan2(TX[i], TZ[i]));
-        pg.translate(px, py - 0.015, pz);
-        pShapeParts.push(pg.toNonIndexed());
-        break;
-      }
-    }
-  }
-  if (pShapeParts.length) {
-    const pGeo = mergeGeometries(pShapeParts);
-    pGeo.computeBoundingSphere();
-    const pMesh = new THREE.Mesh(pGeo, puddleWaterMat);
-    pMesh.matrixAutoUpdate = false; pMesh.updateMatrix();
-    scene.add(pMesh);
   }
 
   // Continuous galvanized steel highway guardrails with grounded I-beam posts
@@ -1895,6 +1823,156 @@ function buildTrees() {
       im.userData.cx = cx; im.userData.cz = cz;
       treesGroup.add(im);
       treeChunkMeshes.push(im);
+    }
+  }
+}
+
+let bldgWallMat = null;
+function makeBuildingTextures() {
+  const S = 256;
+  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const c = cv.getContext('2d');
+  const ev = document.createElement('canvas'); ev.width = ev.height = S;
+  const e = ev.getContext('2d');
+  // Warm plaster/stucco + horizontal timber siding
+  c.fillStyle = '#d6cfc2'; c.fillRect(0, 0, S, S);
+  e.fillStyle = '#000000'; e.fillRect(0, 0, S, S);
+  for (let y = 0; y < S; y += 16) {
+    c.fillStyle = y % 32 === 0 ? 'rgba(110,88,66,0.22)' : 'rgba(255,255,255,0.08)';
+    c.fillRect(0, y, S, 2);
+  }
+  // Timber corner beams & mid-floor fascia
+  c.fillStyle = '#4e3622';
+  c.fillRect(0, 0, 14, S); c.fillRect(S - 14, 0, 14, S);
+  c.fillRect(0, 120, S, 12);
+  // Multi-pane glowing windows (2 rows x 3 columns)
+  for (let row = 0; row < 2; row++) {
+    const wy = row === 0 ? 28 : 154;
+    for (let col = 0; col < 3; col++) {
+      const wx = 32 + col * 68;
+      // Window frame & shutters
+      c.fillStyle = '#362619'; c.fillRect(wx - 4, wy - 4, 48, 56);
+      c.fillStyle = '#182430'; c.fillRect(wx, wy, 40, 48);
+      // Window mullions
+      c.fillStyle = '#4a3525';
+      c.fillRect(wx + 18, wy, 4, 48);
+      c.fillRect(wx, wy + 22, 40, 4);
+      // Warm interior glow for night emissiveMap (some lit, some dim)
+      const lit = ((row * 3 + col) % 4) !== 2;
+      e.fillStyle = lit ? '#ffbe6b' : '#2a2218';
+      e.fillRect(wx + 2, wy + 2, 15, 19);
+      e.fillRect(wx + 23, wy + 2, 15, 19);
+      e.fillRect(wx + 2, wy + 27, 15, 19);
+      e.fillRect(wx + 23, wy + 27, 15, 19);
+    }
+  }
+  const mk = (canvas) => {
+    const t = new THREE.CanvasTexture(canvas);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  };
+  return { map: mk(cv), emissive: mk(ev) };
+}
+
+function buildBuildings() {
+  const bTex = makeBuildingTextures();
+  bldgWallMat = new THREE.MeshStandardMaterial({
+    map: bTex.map, emissiveMap: bTex.emissive, emissive: new THREE.Color(0xffb454),
+    emissiveIntensity: 0.15, roughness: 0.85, metalness: 0.04, envMapIntensity: 0.25,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.12, envMapIntensity: 0.4 });
+  const bGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x0e1a26, roughness: 0.06, metalness: 0.25, clearcoat: 1.0, envMapIntensity: 2.2,
+  });
+  envMats.push(bGlassMat);
+
+  // Archetype 1: Detailed Alpine Chalet (stone plinth, timber-window walls, pitched overhang roof, chimney, porch & pillars)
+  const chaletWalls = new THREE.BoxGeometry(9.2, 6.2, 7.6).translate(0, 3.6, 0);
+  const chaletTrim = mergeGeometries([
+    colorize(new THREE.BoxGeometry(9.8, 1.0, 8.2).translate(0, 0.5, 0), 0x52565e), // stone foundation
+    colorize(new THREE.CylinderGeometry(5.6, 5.6, 10.4, 3, 1).rotateZ(Math.PI / 2).rotateX(Math.PI / 6).scale(1.0, 0.58, 1.05).translate(0, 8.2, 0), 0x6e2a22), // pitched gable roof
+    colorize(new THREE.BoxGeometry(1.1, 3.2, 1.1).translate(2.6, 9.4, -1.6), 0x4b4e54), // chimney
+    colorize(new THREE.BoxGeometry(5.4, 0.32, 2.4).rotateX(0.18).translate(0, 3.1, 4.7), 0x5c3a21), // porch roof
+    colorize(new THREE.BoxGeometry(0.32, 3.0, 0.32).translate(-2.2, 1.5, 5.5), 0x4a2e19), // porch pillar L
+    colorize(new THREE.BoxGeometry(0.32, 3.0, 0.32).translate(2.2, 1.5, 5.5), 0x4a2e19),  // porch pillar R
+    colorize(new THREE.BoxGeometry(1.5, 2.4, 0.16).translate(0, 1.7, 3.82), 0x3b2313),    // front door
+  ].map((g) => g.index ? g.toNonIndexed() : g));
+
+  // Archetype 2: Modern Glass & Concrete Villa (stepped podium, cantilevered upper floor, glass curtain wall, rooftop pergola)
+  const villaWalls = mergeGeometries([
+    new THREE.BoxGeometry(10.5, 3.4, 7.8).translate(0, 2.1, 0),
+    new THREE.BoxGeometry(8.2, 3.2, 6.4).translate(1.4, 5.4, -0.4),
+  ].map((g) => g.index ? g.toNonIndexed() : g));
+  const villaGlass = mergeGeometries([
+    new THREE.BoxGeometry(6.8, 2.5, 0.2).translate(-1.2, 2.2, 3.92),
+    new THREE.BoxGeometry(6.4, 2.4, 0.2).translate(1.4, 5.4, 2.82),
+  ].map((g) => g.index ? g.toNonIndexed() : g));
+  const villaTrim = mergeGeometries([
+    colorize(new THREE.BoxGeometry(11.6, 0.8, 9.2).translate(0, 0.4, 0), 0x484d56),     // concrete terrace base
+    colorize(new THREE.BoxGeometry(11.0, 0.35, 8.2).translate(0, 3.85, 0), 0xd8dce3),   // mid concrete slab
+    colorize(new THREE.BoxGeometry(8.8, 0.35, 7.0).translate(1.4, 7.1, -0.4), 0xd8dce3),// roof slab
+    colorize(new THREE.BoxGeometry(0.28, 1.4, 4.0).translate(-2.4, 7.7, 0.2), 0x363b42),// rooftop pergola beam
+    colorize(new THREE.BoxGeometry(3.8, 0.22, 0.22).translate(-0.6, 8.3, 1.8), 0x363b42),
+  ].map((g) => g.index ? g.toNonIndexed() : g));
+
+  const CHUNKS = 12, CSZ = SIZE / CHUNKS;
+  const cBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+  const vBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  let placed = 0, tries = 0;
+  while (placed < 140 && tries < 6000) {
+    tries++;
+    const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
+    const off = ROAD_W / 2 + 16 + Math.random() * 68;
+    const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * 14;
+    const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * 14;
+    const nr = nearestAnyRoad(x, z, 1);
+    if (nr && nr.d < nr.w / 2 + 13.5) continue;
+    const h = sampleTerrain(x, z);
+    if (h < WATER + 3.5 || h > WATER + 120) continue;
+    const slope = (Math.abs(sampleTerrain(x + 4, z) - sampleTerrain(x - 4, z)) + Math.abs(sampleTerrain(x, z + 4) - sampleTerrain(x, z - 4))) / 8;
+    if (slope > 0.32) continue;
+    const roadYaw = Math.atan2(-NX[i] * side, -NZ[i] * side);
+    const s = 0.92 + Math.random() * 0.35;
+    q.setFromAxisAngle(up, roadYaw + (Math.random() - 0.5) * 0.25);
+    m4.compose(p.set(x, h - 0.35, z), q, sc.set(s, s, s));
+    const cx = clamp(Math.floor((x + HALF) / CSZ), 0, CHUNKS - 1);
+    const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
+    if (placed % 3 === 0) vBuckets[cz * CHUNKS + cx].push(m4.clone());
+    else cBuckets[cz * CHUNKS + cx].push(m4.clone());
+    const gx = clamp(Math.floor((x + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
+    const gz = clamp(Math.floor((z + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
+    TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 5.5 * s });
+    placed++;
+  }
+  for (let bi = 0; bi < CHUNKS * CHUNKS; bi++) {
+    const cx = (bi % CHUNKS + 0.5) * CSZ - HALF, cz = (Math.floor(bi / CHUNKS) + 0.5) * CSZ - HALF;
+    const cb = cBuckets[bi];
+    if (cb.length) {
+      const imW = new THREE.InstancedMesh(chaletWalls, bldgWallMat, cb.length);
+      const imT = new THREE.InstancedMesh(chaletTrim, trimMat, cb.length);
+      for (let k = 0; k < cb.length; k++) { imW.setMatrixAt(k, cb[k]); imT.setMatrixAt(k, cb[k]); }
+      for (const im of [imW, imT]) {
+        im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true;
+        im.matrixAutoUpdate = false; im.updateMatrix();
+        im.userData.cx = cx; im.userData.cz = cz;
+        treesGroup.add(im); treeChunkMeshes.push(im);
+      }
+    }
+    const vb = vBuckets[bi];
+    if (vb.length) {
+      const imW = new THREE.InstancedMesh(villaWalls, bldgWallMat, vb.length);
+      const imG = new THREE.InstancedMesh(villaGlass, bGlassMat, vb.length);
+      const imT = new THREE.InstancedMesh(villaTrim, trimMat, vb.length);
+      for (let k = 0; k < vb.length; k++) { imW.setMatrixAt(k, vb[k]); imG.setMatrixAt(k, vb[k]); imT.setMatrixAt(k, vb[k]); }
+      for (const im of [imW, imG, imT]) {
+        im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true;
+        im.matrixAutoUpdate = false; im.updateMatrix();
+        im.userData.cx = cx; im.userData.cz = cz;
+        treesGroup.add(im); treeChunkMeshes.push(im);
+      }
     }
   }
 }
@@ -2887,11 +2965,12 @@ function emitSkid(x, y, z, heading, pitch, roll, lenScale) {
 }
 
 // =====================================================================================
-// PUDDLE ZOOM-REFRACTION WAVE RIPPLES (shader-clipped strictly inside puddles, zero GC)
+// LINEAR TIRE-WAKE WAVES ON WET ROAD (zero GC)
 // =====================================================================================
 let rippleHead = 0, puddleSplashAcc = 0, puddleWaveCool = 0;
-function emitRipple(x, y, z) {
+function emitRipple(x, y, z, fx, fz) {
   rippleUniforms[rippleHead].set(x, z, 0.0, 1.0);
+  rippleDirUniforms[rippleHead].set(fx || 0, fz || 1);
   rippleHead = (rippleHead + 1) % RIPPLE_N;
 }
 function updateRipples(dt) {
@@ -3540,31 +3619,22 @@ function updatePlayer(dt) {
   }
   car.boost = lerp(car.boost, thrN ? clamp((car.rpm - 2200) / 5200, 0, 1) : 0, 1 - Math.exp(-dt * 6));
 
-  // Tire water puddle splash droplets & expanding puddle ripple waves when driving over road puddles
+  // Linear tire-wake water wave ripples & micro-spray on wet road
   puddleWaveCool = Math.max(0, puddleWaveCool - dt);
-  if (onRoad && sp > 2.5) {
-    let hitPuddle = false;
-    for (const az of [1.35, -1.35]) {
+  if (onRoad && sp > 5.0) {
+    if (puddleWaveCool <= 0) {
+      puddleWaveCool = 0.09;
       for (const sx of [-0.90, 0.90]) {
-        const tx = car.x + fX * az + rX * sx, tz = car.z + fZ * az + rZ * sx;
-        if (isOnPuddle(tx, tz)) {
-          hitPuddle = true;
-          puddleSplashAcc += sp * dt * 1.4;
-          while (puddleSplashAcc >= 1) {
-            puddleSplashAcc -= 1;
-            const outSp = 1.6 + Math.min(3.5, sp * 0.08);
-            emitSplash(tx + (Math.random() - 0.5) * 0.22, car.y + 0.14, tz + (Math.random() - 0.5) * 0.22,
-              car.vx * 0.22 + rX * sx * outSp + (Math.random() - 0.5) * 1.8,
-              1.6 + Math.min(3.0, sp * 0.06) + Math.random() * 1.4,
-              car.vz * 0.22 + rZ * sx * outSp + (Math.random() - 0.5) * 1.8);
-          }
-          if (puddleWaveCool <= 0) {
-            emitRipple(tx, car.y + 0.06, tz);
-          }
-        }
+        emitRipple(car.x - fX * 1.35 + rX * sx, car.y + 0.04, car.z - fZ * 1.35 + rZ * sx, fX, fZ);
       }
     }
-    if (hitPuddle && puddleWaveCool <= 0) puddleWaveCool = 0.08;
+    puddleSplashAcc += sp * dt * 0.45;
+    if (puddleSplashAcc >= 1) {
+      puddleSplashAcc = 0;
+      const sx = Math.random() < 0.5 ? -0.90 : 0.90;
+      const tx = car.x - fX * 1.35 + rX * sx, tz = car.z - fZ * 1.35 + rZ * sx;
+      emitSplash(tx, car.y + 0.14, tz, car.vx * 0.2 + rX * sx * 1.4, 1.2 + Math.random() * 1.1, car.vz * 0.2 + rZ * sx * 1.4);
+    }
   }
 
   // Tire snow spray & persistent tyre marks when drifting, braking hard, or going fast
@@ -3820,11 +3890,11 @@ const compBlurMat = new THREE.ShaderMaterial({
         vec2 ruv = vec2(uv.x, clamp(uv.y + float(s) * 0.075, 0.01, 0.98));
         vec3 sc = texture2D(tColor, ruv).rgb;
         float lum = max(sc.r, max(sc.g, sc.b));
-        float w = smoothstep(1.2, 2.8, lum) * (1.0 - float(s) / 5.0);
+        float w = smoothstep(0.55, 2.0, lum) * (1.0 - float(s) / 5.0);
         refl += sc * w;
         wSum += w;
       }
-      return base + (wSum > 0.01 ? (refl / max(wSum, 1.0)) * 0.10 * roadMask : vec3(0.0));
+      return base + (wSum > 0.01 ? (refl / max(wSum, 1.0)) * 0.24 * roadMask : vec3(0.0));
     }
     void main() {
       float d = texture2D(tDepth, vUv).x;
@@ -4094,8 +4164,8 @@ function applyTime(idx) {
   gradeMat.uniforms.exposure.value = P.exp;
   gradeMat.uniforms.tint.value.set(P.tint[0], P.tint[1], P.tint[2]);
   const isDark = P.lamps > 1;
-  if (roadMat) roadMat.envMapIntensity = isDark ? 2.45 : 1.35;
-  if (puddleWaterMat) puddleWaterMat.envMapIntensity = isDark ? 3.4 : 2.2;
+  if (bldgWallMat) bldgWallMat.emissiveIntensity = isDark ? 1.85 : (P.lamps > 0 ? 0.55 : 0.08);
+  if (roadMat) roadMat.envMapIntensity = isDark ? 3.2 : 2.1;
   bloomBrightMat.uniforms.thresh.value = isDark ? 0.98 : 1.36;
   gradeMat.uniforms.bloomStrength.value = CFG.bloomAmt * (isDark ? 1.18 : 0.65);
   lampHeadMat.emissiveIntensity = isDark ? 14 : (P.lamps > 0 ? 3 : 0);
@@ -5145,6 +5215,7 @@ function loopStep() {
     await status('BUILDING GUARDRAILS, LAMPS & FORESTS…', 78);
     buildRoadMesh();
     buildTrees();
+    buildBuildings();
     buildWater();
     buildShowroomStage();
     spawnTraffic();
