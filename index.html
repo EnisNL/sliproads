@@ -172,15 +172,6 @@
         </div>
         <button class="pill" id="btnOpenAuth">SIGN IN</button>
       </div>
-      <div style="margin:8px 0 8px;display:grid;grid-template-columns:1fr 1fr;gap:6px">
-        <button class="secBtn" id="btnModeFree" style="margin-top:0;border-color:#5dffb0;color:#5dffb0">FREE DRIVE</button>
-        <button class="secBtn troubleBtn off" id="btnModeTrouble" style="margin-top:0">TROUBLE (COPS)</button>
-      </div>
-      <div id="troubleDiffRow" style="display:none;margin:0 0 8px;grid-template-columns:1fr 1fr 1fr;gap:5px">
-        <button class="secBtn tdiff" data-diff="easy" style="margin-top:0;padding:6px;font-size:11px">EASY</button>
-        <button class="secBtn tdiff" data-diff="mid" style="margin-top:0;padding:6px;font-size:11px;border-color:#fbbf24;color:#fbbf24">MID</button>
-        <button class="secBtn tdiff" data-diff="hard" style="margin-top:0;padding:6px;font-size:11px">HARD</button>
-      </div>
       <div style="margin:8px 0 10px;padding:10px 12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);border-radius:6px;display:flex;justify-content:space-between;align-items:center">
         <div>
           <div style="font-size:10px;letter-spacing:1.5px;opacity:0.55;text-transform:uppercase;font-weight:700">Selected Vehicle</div>
@@ -3039,14 +3030,10 @@ function setTroubleDiff(diff) {
     b.style.color = on ? '#fbbf24' : '#fff';
   });
 }
-function setGameMode(mode) {
-  gameMode = mode === 'trouble' ? 'trouble' : 'free';
-  $('btnModeFree').style.borderColor = gameMode === 'free' ? '#5dffb0' : 'rgba(255,255,255,0.2)';
-  $('btnModeFree').style.color = gameMode === 'free' ? '#5dffb0' : '#fff';
-  $('btnModeTrouble').classList.toggle('off', gameMode !== 'trouble');
-  $('troubleDiffRow').style.display = gameMode === 'trouble' ? 'grid' : 'none';
-  $('troubleHud').style.display = gameMode === 'trouble' ? 'block' : 'none';
-  copsGroup.visible = gameMode === 'trouble' && started;
+function setGameMode() {
+  gameMode = 'free';
+  $('troubleHud').style.display = 'none';
+  copsGroup.visible = false;
 }
 function updateCops(dt) {
   if (gameMode !== 'trouble' || !started) { copsGroup.visible = false; $('troubleBanner').style.display = 'none'; return; }
@@ -4131,13 +4118,13 @@ function playPassWhoosh(relSpeed) {
   audio.whooshFilter.frequency.setValueAtTime(220, t);
   audio.whooshFilter.frequency.exponentialRampToValueAtTime(Math.min(1600, 680 + relSpeed * 18), t + 0.14);
   audio.whooshFilter.frequency.exponentialRampToValueAtTime(170, t + 0.38);
-  const peak = clamp(relSpeed / 48, 0.14, 0.44);
+  const peak = clamp(relSpeed / 18, 0.65, 1.85);
   audio.whooshGain.gain.cancelScheduledValues(t);
   audio.whooshGain.gain.setValueAtTime(0.001, t);
-  audio.whooshGain.gain.linearRampToValueAtTime(peak, t + 0.13);
-  audio.whooshGain.gain.exponentialRampToValueAtTime(0.001, t + 0.39);
+  audio.whooshGain.gain.linearRampToValueAtTime(peak, t + 0.11);
+  audio.whooshGain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
   ns.connect(audio.whooshFilter);
-  ns.start(t, Math.random() * 1.1, 0.40);
+  ns.start(t, Math.random() * 1.1, 0.44);
 }
 
 let lastBackfire = 0;
@@ -4209,7 +4196,7 @@ function initAudio() {
   const bfNg = ctx.createGain(); bfNg.gain.value = 0;
   bfFilter.connect(bfNg); bfNg.connect(ctx.destination);
   // Reusable Doppler wind pass-by filter + gain (zero per-pass allocations)
-  const whooshFilter = ctx.createBiquadFilter(); whooshFilter.type = 'bandpass'; whooshFilter.frequency.value = 450; whooshFilter.Q.value = 1.5;
+  const whooshFilter = ctx.createBiquadFilter(); whooshFilter.type = 'bandpass'; whooshFilter.frequency.value = 450; whooshFilter.Q.value = 0.85;
   const whooshGain = ctx.createGain(); whooshGain.gain.value = 0;
   whooshFilter.connect(whooshGain); whooshGain.connect(ctx.destination);
   o1.start(); o2.start(); tb.start(); ns.start(); sr.start();
@@ -4634,9 +4621,6 @@ function applyNeon(idx) {
   saveProfile();
 }
 
-$('btnModeFree').addEventListener('click', () => setGameMode('free'));
-$('btnModeTrouble').addEventListener('click', () => setGameMode('trouble'));
-document.querySelectorAll('.tdiff').forEach((b) => b.addEventListener('click', () => setTroubleDiff(b.dataset.diff)));
 $('btnOpenAuth').addEventListener('click', () => { setAuthMsg(''); $('authModal').classList.add('open'); if (currentUser) $('authUser').value = currentUser; });
 $('btnAuthClose').addEventListener('click', () => $('authModal').classList.remove('open'));
 $('btnAuthLogin').addEventListener('click', authLogin);
@@ -4712,15 +4696,30 @@ addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   makeTargets();
 });
-function start() {
-  started = true;
-  paused = false;
+let launching = false;
+async function start() {
+  if (launching) return;
+  launching = true;
+  try { initAudio(); audio.ctx.resume(); } catch (err) { console.warn(err); }
+  const ld = $('loading'), lb = $('loadBar'), lt = $('loadTxt');
+  ld.classList.remove('out');
+  ld.style.display = 'flex';
+  lb.style.width = '18%'; lt.textContent = 'PREPARING ALPINE HIGHWAY…';
+  $('overlay').style.display = 'none';
   stageGroup.visible = false;
   placeOnRoad(0);
   resetCops();
   havePrev = false;
-  $('overlay').style.display = 'none';
-  try { initAudio(); audio.ctx.resume(); } catch (err) { console.warn(err); }
+  await new Promise((r) => setTimeout(r, 180));
+  lb.style.width = '58%'; lt.textContent = 'CALIBRATING CHASSIS & OPTICS…';
+  updateCamera(0.016);
+  await new Promise((r) => setTimeout(r, 220));
+  lb.style.width = '100%'; lt.textContent = 'IGNITION READY';
+  await new Promise((r) => setTimeout(r, 200));
+  started = true;
+  paused = false;
+  ld.classList.add('out');
+  setTimeout(() => { ld.style.display = 'none'; launching = false; }, 520);
 }
 
 // =====================================================================================
