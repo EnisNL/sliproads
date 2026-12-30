@@ -2724,6 +2724,67 @@ const sprayMat = new THREE.ShaderMaterial({
 const sprayMesh = new THREE.Points(sprayGeo, sprayMat);
 sprayMesh.frustumCulled = false;
 scene.add(sprayMesh);
+
+// =====================================================================================
+// SMALL WATER DROPLET SPLASH POOL FOR TIRE PUDDLES (zero GC, ballistic gravity)
+// =====================================================================================
+const SPLASH_N = 180;
+const splashPos = new Float32Array(SPLASH_N * 3);
+const splashMeta = new Float32Array(SPLASH_N * 2); // x: size, y: alpha
+const splashGeo = new THREE.BufferGeometry();
+splashGeo.setAttribute('position', new THREE.BufferAttribute(splashPos, 3));
+splashGeo.setAttribute('aMeta', new THREE.BufferAttribute(splashMeta, 2));
+const splashMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  uniforms: { uPR: { value: renderer.getPixelRatio() }, uCol: { value: new THREE.Color(0.84, 0.94, 1.0) } },
+  vertexShader: /* glsl */`
+    attribute vec2 aMeta; uniform float uPR; varying float vA;
+    void main() {
+      vA = aMeta.y;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = clamp(aMeta.x * 380.0 * uPR / max(-mv.z, 1.0), 1.5, 22.0);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: /* glsl */`
+    uniform vec3 uCol; varying float vA;
+    void main() {
+      if (vA <= 0.002) discard;
+      vec2 d = gl_PointCoord - 0.5;
+      float r2 = dot(d, d) * 4.0;
+      if (r2 > 1.0) discard;
+      float drop = smoothstep(1.0, 0.15, r2);
+      gl_FragColor = vec4(uCol, drop * vA * 0.82);
+    }`,
+});
+const splashMesh = new THREE.Points(splashGeo, splashMat);
+splashMesh.frustumCulled = false;
+scene.add(splashMesh);
+const splashParts = Array.from({ length: SPLASH_N }, () => ({ x: 0, y: -9999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 0.45, sz: 0.18 }));
+let splashHead = 0;
+function emitSplash(x, y, z, vx, vy, vz) {
+  const s = splashParts[splashHead];
+  s.x = x; s.y = y; s.z = z; s.vx = vx; s.vy = vy; s.vz = vz;
+  s.max = 0.28 + Math.random() * 0.24; s.life = s.max;
+  s.sz = 0.14 + Math.random() * 0.16;
+  splashHead = (splashHead + 1) % SPLASH_N;
+}
+function updateSplash(dt) {
+  for (let i = 0; i < SPLASH_N; i++) {
+    const s = splashParts[i], k = i * 3, m = i * 2;
+    if (s.life > 0) {
+      s.life -= dt;
+      s.vy -= 9.8 * dt;
+      s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+      splashPos[k] = s.x; splashPos[k + 1] = s.y; splashPos[k + 2] = s.z;
+      splashMeta[m] = s.sz;
+      splashMeta[m + 1] = clamp(s.life / s.max, 0, 1);
+    } else {
+      splashPos[k + 1] = -9999; splashMeta[m + 1] = 0;
+    }
+  }
+  splashGeo.attributes.position.needsUpdate = true;
+  splashGeo.attributes.aMeta.needsUpdate = true;
+}
 const sprayPool = Array.from({ length: SPRAY_N }, () => ({ x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1 }));
 let sprayHead = 0, sprayAcc = 0;
 function emitSpray(x, y, z, vx, vy, vz, maxLife) {
@@ -3432,22 +3493,26 @@ function updatePlayer(dt) {
   }
   car.boost = lerp(car.boost, thrN ? clamp((car.rpm - 2200) / 5200, 0, 1) : 0, 1 - Math.exp(-dt * 6));
 
-  // Tire water puddle splash & expanding puddle ripple waves when driving over road puddles
+  // Tire water puddle splash droplets & expanding puddle ripple waves when driving over road puddles
   puddleWaveCool = Math.max(0, puddleWaveCool - dt);
-  if (onRoad && sp > 3.5) {
+  if (onRoad && sp > 2.5) {
     let hitPuddle = false;
     for (const az of [1.35, -1.35]) {
       for (const sx of [-0.90, 0.90]) {
         const tx = car.x + fX * az + rX * sx, tz = car.z + fZ * az + rZ * sx;
         if (isOnPuddle(tx, tz)) {
           hitPuddle = true;
-          puddleSplashAcc += sp * dt * 0.55;
-          if (puddleSplashAcc >= 1) {
-            puddleSplashAcc = 0;
-            emitSpray(tx, car.y + 0.16, tz, car.vx * 0.28 + rX * sx * 2.2 + (Math.random() - 0.5) * 1.5, 1.4 + Math.min(2.6, sp * 0.05) + Math.random() * 1.1, car.vz * 0.28 + rZ * sx * 2.2 + (Math.random() - 0.5) * 1.5, 0.45 + Math.random() * 0.35);
+          puddleSplashAcc += sp * dt * 1.4;
+          while (puddleSplashAcc >= 1) {
+            puddleSplashAcc -= 1;
+            const outSp = 1.6 + Math.min(3.5, sp * 0.08);
+            emitSplash(tx + (Math.random() - 0.5) * 0.22, car.y + 0.14, tz + (Math.random() - 0.5) * 0.22,
+              car.vx * 0.22 + rX * sx * outSp + (Math.random() - 0.5) * 1.8,
+              1.6 + Math.min(3.0, sp * 0.06) + Math.random() * 1.4,
+              car.vz * 0.22 + rZ * sx * outSp + (Math.random() - 0.5) * 1.8);
           }
           if (puddleWaveCool <= 0) {
-            emitRipple(tx, car.y + 0.06, tz, car.pitch, car.roll);
+            emitRipple(tx, car.y + 0.06, tz);
           }
         }
       }
@@ -3863,6 +3928,7 @@ function makeTargets() {
   fxaaMat.uniforms.px.value.set(1 / w, 1 / h);
   snowMat.uniforms.uPR.value = pr;
   sprayMat.uniforms.uPR.value = pr;
+  splashMat.uniforms.uPR.value = pr;
 }
 
 const prevVP = new THREE.Matrix4();
@@ -4940,6 +5006,7 @@ function loopStep() {
     if (started) { interactTraffic(dt); updateCops(dt); }
     updateCamera(dt);
     updateSpray(dt);
+    updateSplash(dt);
     updateRipples(dt);
     if ((frameIdx & 3) === 0) {
       updateLamps();
