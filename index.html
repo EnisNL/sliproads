@@ -509,22 +509,22 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 // =====================================================================================
 const CFG = {
   fpsCap: 60,         // locked 60 FPS by default (changeable in Graphics [P])
-  resScale: 0.80,     // crisp & fast (36% fewer pixels than 1.0)
+  resScale: 0.72,     // crisp & fast for 60 FPS
   maxDPR: 1.0,
-  far: 1600,
+  far: 1150,
   fog: true,
-  fogScale: 0.30,     // crisp 30%-res volumetric fog
-  refl: true,         // planar water reflections + screen-space ray-marched wet reflections
-  reflScale: 0.35,
-  reflSkip: 2,
-  shadowSkip: 2,
-  blur: true,         // speed-reactive motion blur (car masked out)
+  fogScale: 0.28,
+  refl: true,
+  reflScale: 0.25,
+  reflSkip: 4,
+  shadowSkip: 3,
+  blur: true,
   blurAmt: 1.0,
   bloom: true,
   bloomAmt: 0.56,
   fovBase: 62,
   grade: true,
-  shadowSize: 1024,   // crisp PCFSoftShadowMap shadows updated every 3rd frame
+  shadowSize: 512,    // fast shadows updated every 4th frame
   timeIdx: 0,
 };
 
@@ -1512,6 +1512,7 @@ function hasRail(i, s) {
 
 const TREE_GRID_N = 120;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
+const treeChunkMeshes = [];
 const grassInstancedMeshes = [];
 const fernInstancedMeshes = [];
 const shrubBuckets = [];
@@ -1661,7 +1662,7 @@ function buildTrees() {
   });
 
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.80, flatShading: false, envMapIntensity: 0.15 });
-  const COUNT = 3400, CHUNKS = 12, CSZ = SIZE / CHUNKS;
+  const COUNT = 2200, CHUNKS = 12, CSZ = SIZE / CHUNKS;
   const buckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const pBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   for (let ci = 0; ci < CHUNKS * CHUNKS; ci++) shrubBuckets.push([]);
@@ -1697,28 +1698,38 @@ function buildTrees() {
     TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 0.42 * s });
     placed++;
   }
-  for (const b of buckets) {
+  for (let bi = 0; bi < buckets.length; bi++) {
+    const b = buckets[bi];
     if (!b.length) continue;
     const imTrunk = new THREE.InstancedMesh(trunkGeo, trunkMat, b.length);
     const imLeaves = new THREE.InstancedMesh(oakCanopyGeo, oakCanopyMat, b.length);
     for (let k = 0; k < b.length; k++) { imTrunk.setMatrixAt(k, b[k]); imLeaves.setMatrixAt(k, b[k]); }
+    imTrunk.castShadow = true; imTrunk.receiveShadow = true;
+    imLeaves.castShadow = false; imLeaves.receiveShadow = true;
+    const cx = (bi % CHUNKS + 0.5) * CSZ - HALF, cz = (Math.floor(bi / CHUNKS) + 0.5) * CSZ - HALF;
     for (const im of [imTrunk, imLeaves]) {
       im.computeBoundingSphere();
-      im.castShadow = true; im.receiveShadow = true;
       im.matrixAutoUpdate = false; im.updateMatrix();
+      im.userData.cx = cx; im.userData.cz = cz;
       treesGroup.add(im);
+      treeChunkMeshes.push(im);
     }
   }
-  for (const b of pBuckets) {
+  for (let pi = 0; pi < pBuckets.length; pi++) {
+    const b = pBuckets[pi];
     if (!b.length) continue;
     const imTrunk = new THREE.InstancedMesh(palmTrunkGeo, trunkMat, b.length);
     const imFronds = new THREE.InstancedMesh(palmFrondGeo, palmFrondMat, b.length);
     for (let k = 0; k < b.length; k++) { imTrunk.setMatrixAt(k, b[k]); imFronds.setMatrixAt(k, b[k]); }
+    imTrunk.castShadow = true; imTrunk.receiveShadow = true;
+    imFronds.castShadow = false; imFronds.receiveShadow = true;
+    const cx = (pi % CHUNKS + 0.5) * CSZ - HALF, cz = (Math.floor(pi / CHUNKS) + 0.5) * CSZ - HALF;
     for (const im of [imTrunk, imFronds]) {
       im.computeBoundingSphere();
-      im.castShadow = true; im.receiveShadow = true;
       im.matrixAutoUpdate = false; im.updateMatrix();
+      im.userData.cx = cx; im.userData.cz = cz;
       treesGroup.add(im);
+      treeChunkMeshes.push(im);
     }
   }
   // Subdivided Curved 3D Grass Blades (upgraded live to Poly Haven grass_medium_01_1k.gltf once loaded)
@@ -1740,7 +1751,7 @@ function buildTrees() {
   const tuftGeo = mergeGeometries(bladeParts);
   const tuftMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, side: THREE.DoubleSide, envMapIntensity: 0.0 });
   const gBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
-  for (let k = 0; k < 4200; k++) {
+  for (let k = 0; k < 2600; k++) {
     const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
     const off = ROAD_W / 2 + 2.2 + Math.pow(Math.random(), 1.8) * 90;
     const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * 10;
@@ -2499,9 +2510,13 @@ function attachFerrariToCar(g, bodyGroup, paint, isPlayer, spec) {
   else if (spec && spec.shape === 'suv') clone.scale.set(1.06, 1.18, 1.04);
   clone.traverse((ch) => {
     if (!ch.isMesh) return;
-    ch.castShadow = isPlayer;
     ch.frustumCulled = true;
     const matName = ch.material ? ch.material.name : '';
+    if (!isPlayer && (matName === 'Carpet' || matName === 'Leather' || matName === 'Leather_red' || matName === 'Interior_dark' || matName === 'Interior_light' || matName === 'steering_trim' || matName === 'steering_red_lights' || matName === 'Ferrari_Yellow')) {
+      ch.visible = false;
+      return;
+    }
+    ch.castShadow = isPlayer && (matName === 'Body_Color' || matName === 'body' || ch.name === 'body' || ch.name.startsWith('wheel_'));
     if (matName === 'Body_Color' || matName === 'body' || ch.name === 'body') {
       ch.material = paint;
     } else if (matName === 'Projector_Glass') {
@@ -2866,10 +2881,10 @@ function updateTraffic(dt) {
     t.mesh.position.set(t.x, y, t.z);
     t.mesh.rotation.set(-Math.atan2((RY[j] - RY[i]) * t.dir, SP), t.h, 0, 'YXZ');
     const dSq = (t.x - car.x) ** 2 + (t.z - car.z) ** 2;
-    const vis = dSq < 176400; // 420m max draw distance
+    const vis = dSq < 78400; // 280m max draw distance
     t.mesh.visible = vis;
     if (vis) {
-      const near = dSq < 12100; // 110m LOD0 (ferrari.glb) vs LOD1 (4-mesh proxy)
+      const near = dSq < 2025; // 45m LOD0 (ferrari.glb) vs LOD1 (4-mesh proxy)
       const ud = t.mesh.userData;
       if (ud.lod0 && ud.lod1) { ud.lod0.visible = near; ud.lod1.visible = !near; }
       if (near) for (const w of ud.wheels) w.rotation.x += t.speed * dt / 0.36;
@@ -3145,10 +3160,10 @@ function updateCops(dt) {
     c.mesh.position.set(c.x, c.y, c.z);
     c.mesh.rotation.set(0, c.h, 0, 'YXZ');
     const cDistSq = (c.x - car.x) ** 2 + (c.z - car.z) ** 2;
-    const cVis = cDistSq < 176400;
+    const cVis = cDistSq < 78400;
     c.mesh.visible = cVis;
     if (cVis) {
-      const cNear = cDistSq < 12100;
+      const cNear = cDistSq < 2025;
       const cud = c.mesh.userData;
       if (cud.lod0 && cud.lod1) { cud.lod0.visible = cNear; cud.lod1.visible = !cNear; }
       if (cNear) for (const w of cud.wheels) w.rotation.x += c.speed * dt / 0.36;
@@ -3674,15 +3689,15 @@ const compBlurMat = new THREE.ShaderMaterial({
       return c;
     }
     vec3 applySSR(vec2 uv, vec3 base, float viewD) {
-      if (uUseSSR < 0.5 || uv.y > 0.48 || viewD < uCarDist) return base;
-      float roadMask = smoothstep(0.48, 0.14, uv.y) * smoothstep(uCarDist, uCarDist + 4.0, viewD);
+      if (uUseSSR < 0.5 || uv.y > 0.42 || viewD < uCarDist) return base;
+      float roadMask = smoothstep(0.42, 0.14, uv.y) * smoothstep(uCarDist, uCarDist + 4.0, viewD);
       vec3 refl = vec3(0.0);
       float wSum = 0.0;
-      for (int s = 1; s <= 6; s++) {
-        vec2 ruv = vec2(uv.x, clamp(uv.y + float(s) * 0.055, 0.01, 0.98));
+      for (int s = 1; s <= 4; s++) {
+        vec2 ruv = vec2(uv.x, clamp(uv.y + float(s) * 0.075, 0.01, 0.98));
         vec3 sc = texture2D(tColor, ruv).rgb;
         float lum = max(sc.r, max(sc.g, sc.b));
-        float w = smoothstep(0.75, 2.2, lum) * (1.0 - float(s) / 7.0);
+        float w = smoothstep(0.75, 2.2, lum) * (1.0 - float(s) / 5.0);
         refl += sc * w;
         wSum += w;
       }
@@ -4856,7 +4871,7 @@ let lastNow = performance.now(), simTime = 0, hudAcc = 0, fpsFrames = 0, fpsTime
 const uncapChan = new MessageChannel();
 uncapChan.port1.onmessage = () => loopStep();
 function scheduleNext() {
-  if (CFG.fpsCap !== 0 && !document.hidden) uncapChan.port2.postMessage(null);
+  if (CFG.fpsCap === -1 && !document.hidden) uncapChan.port2.postMessage(null);
   else requestAnimationFrame(loopStep);
 }
 
@@ -4879,13 +4894,17 @@ function loopStep() {
     if ((frameIdx & 3) === 0) {
       updateLamps();
       const gx = car.x, gz = car.z;
+      for (let i = 0; i < treeChunkMeshes.length; i++) {
+        const tm = treeChunkMeshes[i];
+        tm.visible = ((tm.userData.cx - gx) ** 2 + (tm.userData.cz - gz) ** 2) < 462400;
+      }
       for (let i = 0; i < grassInstancedMeshes.length; i++) {
         const gm = grassInstancedMeshes[i];
-        gm.visible = ((gm.userData.cx - gx) ** 2 + (gm.userData.cz - gz) ** 2) < 160000;
+        gm.visible = ((gm.userData.cx - gx) ** 2 + (gm.userData.cz - gz) ** 2) < 48400;
       }
       for (let i = 0; i < fernInstancedMeshes.length; i++) {
         const fm = fernInstancedMeshes[i];
-        fm.visible = ((fm.userData.cx - gx) ** 2 + (fm.userData.cz - gz) ** 2) < 160000;
+        fm.visible = ((fm.userData.cx - gx) ** 2 + (fm.userData.cz - gz) ** 2) < 48400;
       }
     }
   }
