@@ -4767,8 +4767,8 @@ async function start() {
   if (launching) return;
   launching = true;
   try { initAudio(); audio.ctx.resume(); } catch (err) { console.warn(err); }
-  const ld = $('loading'), lb = $('loadBar'), lt = $('loadTxt');
-  ld.classList.remove('out');
+  const ld = $('loader'), lb = $('loadFill'), lt = $('loadText');
+  ld.classList.remove('done');
   ld.style.display = 'flex';
   lb.style.width = '18%'; lt.textContent = 'PREPARING ALPINE HIGHWAY…';
   $('overlay').style.display = 'none';
@@ -4784,8 +4784,8 @@ async function start() {
   await new Promise((r) => setTimeout(r, 200));
   started = true;
   paused = false;
-  ld.classList.add('out');
-  setTimeout(() => { ld.style.display = 'none'; launching = false; }, 520);
+  ld.classList.add('done');
+  setTimeout(() => { ld.style.display = 'none'; launching = false; }, 500);
 }
 
 // =====================================================================================
