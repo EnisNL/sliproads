@@ -1266,14 +1266,15 @@ function buildRoadMesh() {
     scene.add(bsm);
   }
 
-  // Red Suspension Bridge (Golden-Gate-style red towers, side beams, cables & ropes; normal asphalt deck)
-  const redBridgeMat = new THREE.MeshStandardMaterial({ color: 0xc81e24, roughness: 0.36, metalness: 0.55 });
-  const cableMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.35, metalness: 0.7 });
-  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.65 });
+  // Red Suspension Bridge (painted structural steel reflects light; concrete footings stay matte)
+  const redBridgeMat = new THREE.MeshStandardMaterial({ color: 0xc81e24, roughness: 0.38, metalness: 0.62, envMapIntensity: 1.2 });
+  const cableMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.34, metalness: 0.72, envMapIntensity: 1.2 });
+  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.38, metalness: 0.68, envMapIntensity: 1.2 });
+  envMats.push(redBridgeMat, cableMat, ropeMat);
   const towerOffs = [-BRIDGE_HALF + 16, BRIDGE_HALF - 16];
   const towerH = 26;
-  // Support piers below deck + stepped concrete footings + side red parapet girders
-  const footMat = new THREE.MeshStandardMaterial({ color: 0x333a44, roughness: 0.85, metalness: 0.15 });
+  // Support piers below deck + stepped concrete footings (matte concrete)
+  const footMat = new THREE.MeshStandardMaterial({ color: 0x333a44, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.05 });
   const neonBridgeMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff });
   for (let k = -BRIDGE_HALF + 8; k <= BRIDGE_HALF - 8; k += 16) {
     const idx = ((BRIDGE_I + k) % M + M) % M;
@@ -1404,7 +1405,7 @@ const TERRAIN_NOISE = /* glsl */`
   float tfbm(vec3 p) { return 0.67 * tn3(p) + 0.33 * tn3(p * 2.1 + 1.7); }
 `;
 function makeTerrainMaterial() {
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0, envMapIntensity: 0.8 });
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0, envMapIntensity: 0.18 });
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWater = { value: WATER };
     shader.vertexShader = 'attribute float aErosion; varying vec3 vWPos; varying vec3 vWN; varying float vEro;\n' +
@@ -1434,9 +1435,9 @@ function makeTerrainMaterial() {
         tAlb = mix(tAlb, snowC, mtnSnow * (1.0 - shore));
         tAlb = mix(tAlb, sandC, shore);
         diffuseColor.rgb = tAlb;
-        float tRough = mix(0.88, 0.85, grass);
-        tRough = mix(tRough, 0.58, mtnSnow);
-        tRough = mix(tRough, 0.32, shore);
+        float tRough = mix(0.92, 0.94, grass);
+        tRough = mix(tRough, 0.55, mtnSnow);
+        tRough = mix(tRough, 0.22, shore);
         float tSnow = max(grass, mtnSnow);
       `)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tRough;')
@@ -1636,7 +1637,7 @@ function buildTrees() {
     colorize(new THREE.CylinderGeometry(0.06, 0.11, 1.6, 6).rotateZ(0.22).translate(-0.18, 4.35, 0.08), 0x4b331f),
   ];
   const trunkGeo = mergeGeometries(barkParts.map((g) => g.index ? g.toNonIndexed() : g));
-  const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.15 });
+  const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.0, envMapIntensity: 0.0 });
 
   const leafTex = makeLeafClusterTex();
   const leafCards = [];
@@ -1665,7 +1666,7 @@ function buildTrees() {
   const oakCanopyGeo = mergeGeometries(leafCards);
   const oakCanopyMat = new THREE.MeshStandardMaterial({
     map: leafTex, alphaTest: 0.38, side: THREE.DoubleSide,
-    roughness: 0.78, envMapIntensity: 0.22,
+    roughness: 0.92, metalness: 0.0, envMapIntensity: 0.0,
   });
 
   // 2. High-Detail Coastal Palm Tree (7-segment curved trunk + coconuts + 10 arched feathered frond cards)
@@ -1696,7 +1697,7 @@ function buildTrees() {
   const palmFrondGeo = mergeGeometries(palmFronds);
   const palmFrondMat = new THREE.MeshStandardMaterial({
     map: makePalmFrondTex(), alphaTest: 0.36, side: THREE.DoubleSide,
-    roughness: 0.76, envMapIntensity: 0.22,
+    roughness: 0.90, metalness: 0.0, envMapIntensity: 0.0,
   });
 
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.80, flatShading: false, envMapIntensity: 0.15 });
@@ -2203,15 +2204,30 @@ const CAR_GEOS = (() => {
   };
 })();
 
+const carbonTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#11141a'; g.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 8) for (let x = 0; x < 64; x += 8) {
+    g.fillStyle = ((x + y) & 8) ? '#1f242e' : '#0b0d12';
+    g.fillRect(x, y, 7, 7);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(8, 8);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+
 const SHARED_CAR_MATS = {
-  carbon: new THREE.MeshStandardMaterial({ color: 0x111318, metalness: 0.45, roughness: 0.42 }),
+  carbon: new THREE.MeshStandardMaterial({ map: carbonTex, color: 0xffffff, metalness: 0.35, roughness: 0.36, envMapIntensity: 1.2 }),
   glass: new THREE.MeshPhysicalMaterial({ color: 0x070d15, metalness: 0.15, roughness: 0.03, clearcoat: 1.0, reflectivity: 1.0, envMapIntensity: 2.4 }),
   chrome: new THREE.MeshStandardMaterial({ color: 0xd0d6de, metalness: 1.0, roughness: 0.15, envMapIntensity: 2.4 }),
-  tire: new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.88 }),
+  tire: new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.90, metalness: 0.0, envMapIntensity: 0.05 }),
   rim: new THREE.MeshStandardMaterial({ color: 0xc8ccd4, metalness: 1.0, roughness: 0.16, envMapIntensity: 2.2 }),
-  caliper: new THREE.MeshStandardMaterial({ color: 0xdc1420, metalness: 0.3, roughness: 0.35 }),
+  caliper: new THREE.MeshStandardMaterial({ color: 0xdc1420, metalness: 0.3, roughness: 0.35, envMapIntensity: 0.8 }),
 };
-envMats.push(SHARED_CAR_MATS.glass, SHARED_CAR_MATS.chrome, SHARED_CAR_MATS.rim);
+envMats.push(SHARED_CAR_MATS.carbon, SHARED_CAR_MATS.glass, SHARED_CAR_MATS.chrome, SHARED_CAR_MATS.rim);
 
 const CAR_SPECS = [
   { name: 'Bugatti Chiron',       paint: 0x0b3d91, shape: 'car',   wheel: 'sport',   axles: 2, noseY: 0.54, hoodZ: 0.90, cabZ: 0.06,  roofY: 1.18, rearW: 1.03, rearY: 0.88, scoop: false, bulge: false, louver: false, wing: 'active', grille: 'horseshoe', head: 'quad',    tail: 'bar',          sideblade: false, top: 106, accel: 18.8, grip: 1.08, drift: 0.90, pitch: 1.05 },
