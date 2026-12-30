@@ -1090,6 +1090,9 @@ function makeRoadTextures() {
   return { map: mk(cv, true), rough: mk(rv, false), normal: mk(nv, false) };
 }
 
+const RIPPLE_N = 8;
+const rippleUniforms = Array.from({ length: RIPPLE_N }, () => new THREE.Vector4(0, 0, 1, 0));
+
 const lamps = [];
 let lampHeadMat, chevronMat, roadMat = null;
 function buildRoadMesh() {
@@ -1099,6 +1102,30 @@ function buildRoadMesh() {
     roughness: 1.0, metalness: 0.06, envMapIntensity: 1.35,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
+  roadMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRipples = { value: rippleUniforms };
+    shader.vertexShader = 'varying vec3 vRoadWPos;\n' +
+      shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = 'uniform vec4 uRipples[8];\nvarying vec3 vRoadWPos;\n' +
+      shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        float puddleMask = 1.0 - smoothstep(0.06, 0.22, roughnessFactor);
+        if (puddleMask > 0.01) {
+          for (int i = 0; i < 8; i++) {
+            vec4 rp = uRipples[i];
+            if (rp.w > 0.5) {
+              vec2 dVec = vRoadWPos.xz - rp.xy;
+              float d = length(dVec);
+              if (d < 3.6) {
+                float ringR = 0.22 + rp.z * 4.4;
+                float env = exp(-pow((d - ringR) * 3.6, 2.0)) * (1.0 - rp.z / 0.65);
+                float wave = sin((d - ringR) * 15.0) * env * puddleMask;
+                vec2 dir = dVec / max(d, 0.001);
+                normal = normalize(normal + (viewMatrix * vec4(dir.x, 0.0, dir.y, 0.0)).xyz * wave * 0.85);
+              }
+            }
+          }
+        }`);
+  };
   envMats.push(roadMat);
 
   // Split road & guardrails into 48 frustum-culled chunks with 3D cross-road camber & surface displacement
@@ -2796,54 +2823,21 @@ function emitSkid(x, y, z, heading, pitch, roll, lenScale) {
 }
 
 // =====================================================================================
-// PUDDLE RIPPLE WAVES POOL (zero GC, 1 draw call InstancedMesh)
+// PUDDLE ZOOM-REFRACTION WAVE RIPPLES (shader-clipped strictly inside puddles, zero GC)
 // =====================================================================================
-const RIPPLE_N = 28;
-const rippleParts = [
-  new THREE.RingGeometry(0.42, 0.50, 20).rotateX(-Math.PI / 2),
-  new THREE.RingGeometry(0.72, 0.78, 20).rotateX(-Math.PI / 2),
-];
-const rippleGeo = mergeGeometries(rippleParts);
-const rippleMat = new THREE.MeshBasicMaterial({
-  color: 0xcfeaff, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide,
-  polygonOffset: true, polygonOffsetFactor: -5, polygonOffsetUnits: -5,
-});
-const rippleMesh = new THREE.InstancedMesh(rippleGeo, rippleMat, RIPPLE_N);
-rippleMesh.frustumCulled = false;
-scene.add(rippleMesh);
-for (let i = 0; i < RIPPLE_N; i++) {
-  _skM.compose(_skP.set(0, -9999, 0), _skQ, _skS);
-  rippleMesh.setMatrixAt(i, _skM);
-}
-rippleMesh.instanceMatrix.needsUpdate = true;
-const ripples = Array.from({ length: RIPPLE_N }, () => ({ x: 0, y: -9999, z: 0, age: 1, max: 0.65, pitch: 0, roll: 0 }));
 let rippleHead = 0, puddleSplashAcc = 0, puddleWaveCool = 0;
-function emitRipple(x, y, z, pitch, roll) {
-  const rp = ripples[rippleHead];
-  rp.x = x; rp.y = y; rp.z = z; rp.age = 0; rp.max = 0.60; rp.pitch = pitch; rp.roll = roll;
+function emitRipple(x, y, z) {
+  rippleUniforms[rippleHead].set(x, z, 0.0, 1.0);
   rippleHead = (rippleHead + 1) % RIPPLE_N;
 }
 function updateRipples(dt) {
-  let anyActive = false;
   for (let i = 0; i < RIPPLE_N; i++) {
-    const rp = ripples[i];
-    if (rp.age < rp.max) {
-      rp.age += dt;
-      const t = rp.age / rp.max;
-      const s = (0.35 + t * 2.55) * (1 - t * 0.15);
-      _skE.set(rp.pitch, 0, rp.roll);
-      _skQ.setFromEuler(_skE);
-      _skM.compose(_skP.set(rp.x, rp.y, rp.z), _skQ, _skS.set(s, 1, s));
-      rippleMesh.setMatrixAt(i, _skM);
-      anyActive = true;
-    } else if (rp.y > -9000) {
-      rp.y = -9999;
-      _skM.compose(_skP.set(0, -9999, 0), _skQ, _skS.set(1, 1, 1));
-      rippleMesh.setMatrixAt(i, _skM);
-      anyActive = true;
+    const rp = rippleUniforms[i];
+    if (rp.w > 0.5) {
+      rp.z += dt;
+      if (rp.z >= 0.65) rp.w = 0.0;
     }
   }
-  if (anyActive) rippleMesh.instanceMatrix.needsUpdate = true;
 }
 
 // =====================================================================================
