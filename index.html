@@ -2566,19 +2566,6 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
     CAR_UPGRADE_QUEUE.push({ g, bodyGroup, paint, isPlayer, spec });
   }
 
-  if (isPlayer || hasEffects) {
-    const sigLMat = new THREE.MeshStandardMaterial({ color: 0xff9800, emissive: 0xff8800, emissiveIntensity: 0 });
-    const sigRMat = new THREE.MeshStandardMaterial({ color: 0xff9800, emissive: 0xff8800, emissiveIntensity: 0 });
-    const sigGeo = new THREE.BoxGeometry(0.16, 0.06, 0.08);
-    const sigY = (spec && spec.shape === 'truck') ? 0.88 : ((spec && (spec.shape === 'box' || spec.shape === 'suv')) ? 0.74 : 0.56);
-    const sigZBack = (spec && spec.shape === 'truck') ? -2.56 : -2.21;
-    for (const zPos of [2.20, sigZBack]) {
-      const mL = new THREE.Mesh(sigGeo, sigLMat); mL.position.set(0.86, sigY, zPos);
-      const mR = new THREE.Mesh(sigGeo, sigRMat); mR.position.set(-0.86, sigY, zPos);
-      g.add(mL, mR);
-    }
-    g.userData.sigLMat = sigLMat; g.userData.sigRMat = sigRMat;
-  }
   if (isPlayer) {
     const lights = [];
     for (const s of [-1, 1]) {
