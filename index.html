@@ -1770,33 +1770,37 @@ function buildTrees() {
       treeChunkMeshes.push(im);
     }
   }
-  // Smooth 3D Tapered Grass Clumps (9 curved blades with root-to-tip vertex color gradient, zero alphaTest pixelation!)
+  // Smooth 3D Tapered Grass Clumps (upward normals + MeshLambertMaterial = lush green, zero black backfaces, zero specular glow!)
   const bladeParts = [];
-  const cBase = new THREE.Color(0x163d12), cMid = new THREE.Color(0x2f7a20), cTip = new THREE.Color(0x5eb032), cTmp = new THREE.Color();
-  for (let b = 0; b < 9; b++) {
-    const ba = (b / 9) * Math.PI * 2 + (b % 3) * 0.22;
-    const h = 0.75 + (b % 3) * 0.18;
-    const lean = 0.22 + (b % 3) * 0.11;
-    const bg = new THREE.PlaneGeometry(0.13, h, 1, 3);
+  const cBase = new THREE.Color(0x2f7d24), cMid = new THREE.Color(0x4ea632), cTip = new THREE.Color(0x72c444), cTmp = new THREE.Color();
+  for (let b = 0; b < 7; b++) {
+    const ba = (b / 7) * Math.PI * 2 + (b % 3) * 0.28;
+    const h = 0.65 + (b % 3) * 0.14;
+    const lean = 0.20 + (b % 3) * 0.09;
+    const bg = new THREE.PlaneGeometry(0.20, h, 1, 3);
     const bp = bg.attributes.position;
+    const bn = bg.attributes.normal;
     const cols = new Float32Array(bp.count * 3);
     for (let vi = 0; vi < bp.count; vi++) {
       const y = bp.getY(vi) + h * 0.5, t = y / h;
-      bp.setX(vi, bp.getX(vi) * (1 - t * 0.92));
+      bp.setX(vi, bp.getX(vi) * (1 - t * 0.90));
       bp.setY(vi, y);
       bp.setZ(vi, t * t * lean);
+      bn.setXYZ(vi, 0, 1, 0);
       if (t < 0.5) cTmp.lerpColors(cBase, cMid, t * 2);
       else cTmp.lerpColors(cMid, cTip, (t - 0.5) * 2);
       cols[vi * 3] = cTmp.r; cols[vi * 3 + 1] = cTmp.g; cols[vi * 3 + 2] = cTmp.b;
     }
     bg.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-    bg.computeVertexNormals();
-    const rad = b < 3 ? 0.08 : 0.22;
+    const rad = b < 2 ? 0.06 : 0.20;
     bg.rotateY(ba).translate(Math.cos(ba) * rad, 0, Math.sin(ba) * rad);
-    bladeParts.push(bg.toNonIndexed());
+    const ni = bg.toNonIndexed();
+    const nin = ni.attributes.normal;
+    for (let vi = 0; vi < nin.count; vi++) nin.setXYZ(vi, 0, 1, 0);
+    bladeParts.push(ni);
   }
   const tuftGeo = mergeGeometries(bladeParts);
-  const tuftMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.0, side: THREE.DoubleSide, envMapIntensity: 0.15 });
+  const tuftMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const gBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   for (let k = 0; k < 2600; k++) {
     const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
