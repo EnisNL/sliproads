@@ -514,7 +514,7 @@ const CFG = {
   blur: true,         // speed-reactive motion blur (car masked out)
   blurAmt: 1.0,
   bloom: true,
-  bloomAmt: 0.48,
+  bloomAmt: 0.56,
   fovBase: 62,
   grade: true,
   shadowSize: 1024,   // crisp PCFSoftShadowMap shadows updated every 3rd frame
@@ -1015,6 +1015,25 @@ function makeRoadTextures() {
   c.fillStyle = 'rgba(235,235,226,0.72)';
   for (let y = 0; y < H; y += 96) { c.fillRect(85, y, 4, 42); c.fillRect(167, y, 4, 42); }
   r.fillStyle = 'rgb(110,110,110)'; r.fillRect(14, 0, 5, H); r.fillRect(237, 0, 5, H);
+  const nv = document.createElement('canvas'); nv.width = W; nv.height = H;
+  const nCtx = nv.getContext('2d');
+  const rImg = r.getImageData(0, 0, W, H).data;
+  const nImg = nCtx.createImageData(W, H), nd = nImg.data;
+  for (let y = 0; y < H; y++) {
+    const ym = (y - 1 + H) % H, yp = (y + 1) % H;
+    for (let x = 0; x < W; x++) {
+      const xm = (x - 1 + W) % W, xp = (x + 1) % W;
+      const dx = (rImg[(y * W + xp) * 4] - rImg[(y * W + xm) * 4]) * 0.45;
+      const dy = (rImg[(yp * W + x) * 4] - rImg[(ym * W + x) * 4]) * 0.45;
+      const l = Math.hypot(dx, dy, 64);
+      const o = (y * W + x) * 4;
+      nd[o] = clamp(Math.round((dx / l * 0.5 + 0.5) * 255), 0, 255);
+      nd[o + 1] = clamp(Math.round((dy / l * 0.5 + 0.5) * 255), 0, 255);
+      nd[o + 2] = clamp(Math.round((64 / l * 0.5 + 0.5) * 255), 0, 255);
+      nd[o + 3] = 255;
+    }
+  }
+  nCtx.putImageData(nImg, 0, 0);
   const mk = (canvas, srgb) => {
     const t = new THREE.CanvasTexture(canvas);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
@@ -1022,7 +1041,7 @@ function makeRoadTextures() {
     t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     return t;
   };
-  return { map: mk(cv, true), rough: mk(rv, false) };
+  return { map: mk(cv, true), rough: mk(rv, false), normal: mk(nv, false) };
 }
 
 const lamps = [];
@@ -1030,14 +1049,15 @@ let lampHeadMat, chevronMat, roadMat = null;
 function buildRoadMesh() {
   const tex = makeRoadTextures();
   roadMat = new THREE.MeshPhysicalMaterial({
-    map: tex.map, roughnessMap: tex.rough, roughness: 0.12, metalness: 0.36,
+    map: tex.map, roughnessMap: tex.rough, normalMap: tex.normal, normalScale: new THREE.Vector2(1.05, 1.05),
+    roughness: 0.12, metalness: 0.36,
     clearcoat: 1.0, clearcoatRoughness: 0.03, envMapIntensity: 5.5,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   envMats.push(roadMat);
 
-  // Split road & guardrails into 48 frustum-culled chunks for high FPS on 6x map
-  const RCHUNKS = 48;
+  // Split road & guardrails into 48 frustum-culled chunks with 3D cross-road camber & surface displacement
+  const RCHUNKS = 48, RSUB = 4;
   const skirtMat = new THREE.MeshStandardMaterial({ color: 0x262b34, roughness: 0.92, metalness: 0.05 });
   for (let c = 0; c < RCHUNKS; c++) {
     const k0 = Math.floor((c / RCHUNKS) * M), k1 = Math.floor(((c + 1) / RCHUNKS) * M);
@@ -1046,10 +1066,21 @@ function buildRoadMesh() {
     let skOff = 0;
     for (let k = k0; k <= k1; k++) {
       const i = k % M, w = roadWidthAt(i) / 2;
-      pos.push(RX[i] - NX[i] * w, RY[i] + 0.03, RZ[i] - NZ[i] * w, RX[i] + NX[i] * w, RY[i] + 0.03, RZ[i] + NZ[i] * w);
       const v = k * SP / 40;
-      uv.push(0, v, 1, v);
-      if (k < k1) { const a = (k - k0) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+      for (let s = 0; s <= RSUB; s++) {
+        const u = s / RSUB, lat = (u * 2 - 1) * w;
+        const crown = (1 - (u * 2 - 1) ** 2) * 0.045;
+        const micro = noise2(RX[i] * 0.05 + u * 2.1, RZ[i] * 0.05) * 0.015;
+        pos.push(RX[i] + NX[i] * lat, RY[i] + 0.03 + crown + micro, RZ[i] + NZ[i] * lat);
+        uv.push(u, v);
+      }
+      if (k < k1) {
+        const row = (k - k0) * (RSUB + 1);
+        for (let s = 0; s < RSUB; s++) {
+          const a = row + s, b = a + RSUB + 1;
+          idx.push(a, a + 1, b, a + 1, b + 1, b);
+        }
+      }
       for (const s of [-1, 1]) {
         const wIn = w * s, wOut = (w + (isBridgeIdx(i) ? 1.6 : 5.5)) * s;
         const dropY = isBridgeIdx(i) ? RY[i] - 1.3 : RY[i] - 8.0;
@@ -1132,6 +1163,25 @@ function buildRoadMesh() {
     railMesh.matrixAutoUpdate = false; railMesh.updateMatrix();
     scene.add(railMesh);
   }
+  // Instanced Hard-Surface Guardrail I-Beam Posts & Spacer Blocks
+  const postPartGeo = mergeGeometries([
+    new THREE.BoxGeometry(0.14, 0.92, 0.12).translate(0, 0.44, 0),
+    new THREE.BoxGeometry(0.22, 0.28, 0.18).translate(0, 0.68, -0.06),
+  ].map((g) => g.index ? g.toNonIndexed() : g));
+  const railPostMats = [], pm4 = new THREE.Matrix4(), pq = new THREE.Quaternion(), ps = new THREE.Vector3(1, 1, 1), pp = new THREE.Vector3(), pup = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < M; i += 4) for (const s of [-1, 1]) {
+    if (!hasRail(i, s)) continue;
+    const off = (roadWidthAt(i) / 2 + 0.92) * s;
+    pq.setFromAxisAngle(pup, Math.atan2(NX[i] * s, NZ[i] * s));
+    pm4.compose(pp.set(RX[i] + NX[i] * off, RY[i], RZ[i] + NZ[i] * off), pq, ps);
+    railPostMats.push(pm4.clone());
+  }
+  if (railPostMats.length) {
+    const rpInst = new THREE.InstancedMesh(postPartGeo, railMat, railPostMats.length);
+    for (let k = 0; k < railPostMats.length; k++) rpInst.setMatrixAt(k, railPostMats[k]);
+    rpInst.computeBoundingSphere(); rpInst.matrixAutoUpdate = false; rpInst.updateMatrix();
+    scene.add(rpInst);
+  }
 
   // Build 2-lane mountain-pass road splits (tucked endpoints to eliminate gaps/Z-fighting + side skirts)
   for (const br of BRANCHES) {
@@ -1177,15 +1227,20 @@ function buildRoadMesh() {
   const ropeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.65 });
   const towerOffs = [-BRIDGE_HALF + 16, BRIDGE_HALF - 16];
   const towerH = 26;
-  // Support piers below deck + side red parapet girders
+  // Support piers below deck + stepped concrete footings + side red parapet girders
+  const footMat = new THREE.MeshStandardMaterial({ color: 0x333a44, roughness: 0.85, metalness: 0.15 });
+  const neonBridgeMat = new THREE.MeshBasicMaterial({ color: 0x00f5ff });
   for (let k = -BRIDGE_HALF + 8; k <= BRIDGE_HALF - 8; k += 16) {
     const idx = ((BRIDGE_I + k) % M + M) % M;
     const deckY = RY[idx], pierH = Math.max(8, deckY - (WATER - 8));
+    const yaw = Math.atan2(TX[idx], TZ[idx]);
     const pier = new THREE.Mesh(new THREE.BoxGeometry(roadWidthAt(idx) + 1.2, pierH, 2.2), redBridgeMat);
     pier.position.set(RX[idx], deckY - pierH / 2 - 0.8, RZ[idx]);
-    pier.rotation.y = Math.atan2(TX[idx], TZ[idx]);
-    pier.matrixAutoUpdate = false; pier.updateMatrix();
-    scene.add(pier);
+    pier.rotation.y = yaw; pier.castShadow = true; pier.matrixAutoUpdate = false; pier.updateMatrix();
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(roadWidthAt(idx) + 3.0, 3.2, 4.0), footMat);
+    foot.position.set(RX[idx], WATER + 0.2, RZ[idx]);
+    foot.rotation.y = yaw; foot.matrixAutoUpdate = false; foot.updateMatrix();
+    scene.add(pier, foot);
   }
   for (let k = -BRIDGE_HALF; k < BRIDGE_HALF; k += 2) {
     const iA = ((BRIDGE_I + k) % M + M) % M, iB = ((BRIDGE_I + k + 2) % M + M) % M;
@@ -1200,20 +1255,26 @@ function buildRoadMesh() {
       scene.add(beam);
     }
   }
-  // 2 Tall Red Towers on top of the bridge
+  // 2 Tall Red Hard-Surface Towers on top of the bridge (beveled caps + X-bracing + neon accent strips)
   for (const tk of towerOffs) {
     const idx = ((BRIDGE_I + tk) % M + M) % M;
     const w = roadWidthAt(idx) / 2 + 1.0, yaw = Math.atan2(TX[idx], TZ[idx]);
     for (const s of [-1, 1]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(1.1, towerH, 1.3), redBridgeMat);
+      const col = new THREE.Mesh(new THREE.BoxGeometry(1.15, towerH, 1.35), redBridgeMat);
       col.position.set(RX[idx] + NX[idx] * w * s, RY[idx] + towerH / 2 - 0.5, RZ[idx] + NZ[idx] * w * s);
-      col.rotation.y = yaw; col.matrixAutoUpdate = false; col.updateMatrix();
-      scene.add(col);
+      col.rotation.y = yaw; col.castShadow = true; col.matrixAutoUpdate = false; col.updateMatrix();
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.75, 1.65), redBridgeMat);
+      cap.position.set(RX[idx] + NX[idx] * w * s, RY[idx] + towerH - 0.3, RZ[idx] + NZ[idx] * w * s);
+      cap.rotation.y = yaw; cap.matrixAutoUpdate = false; cap.updateMatrix();
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.14, towerH * 0.65, 1.42), neonBridgeMat);
+      strip.position.set(RX[idx] + NX[idx] * (w - 0.55) * s, RY[idx] + towerH * 0.45, RZ[idx] + NZ[idx] * (w - 0.55) * s);
+      strip.rotation.y = yaw; strip.matrixAutoUpdate = false; strip.updateMatrix();
+      scene.add(col, cap, strip);
     }
     for (const cy of [15, 24.5]) {
-      const cross = new THREE.Mesh(new THREE.BoxGeometry(w * 2 + 1.0, 1.2, 1.1), redBridgeMat);
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(w * 2 + 1.1, 1.25, 1.15), redBridgeMat);
       cross.position.set(RX[idx], RY[idx] + cy, RZ[idx]);
-      cross.rotation.y = yaw; cross.matrixAutoUpdate = false; cross.updateMatrix();
+      cross.rotation.y = yaw; cross.castShadow = true; cross.matrixAutoUpdate = false; cross.updateMatrix();
       scene.add(cross);
     }
   }
@@ -1258,13 +1319,17 @@ function buildRoadMesh() {
   poles.matrixAutoUpdate = false; poles.updateMatrix();
   scene.add(poles);
 
-  // Highway streetlamps (emissive LED heads + pooled real lights + volumetric fog halos)
+  // Hard-Surface Highway Streetlamps (base flange, octagonal pole, tapered arm, finned LED housing)
   const STEP = 36, n = Math.floor(M / STEP);
-  const metal = new THREE.MeshStandardMaterial({ color: 0x383e47, metalness: 0.85, roughness: 0.35 });
+  const metal = new THREE.MeshStandardMaterial({ color: 0x383e47, metalness: 0.88, roughness: 0.30 });
   lampHeadMat = new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffc680, emissiveIntensity: 0.0, roughness: 0.35 });
-  const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.16, 8.8, 7).translate(0, 4.4, 0), metal, n);
-  const arms = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.12, 3.0), metal, n);
-  const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.48, 0.14, 1.05), lampHeadMat, n);
+  const poleBodyGeo = mergeGeometries([
+    new THREE.CylinderGeometry(0.24, 0.32, 0.45, 8).translate(0, 0.22, 0),
+    new THREE.CylinderGeometry(0.09, 0.16, 8.8, 8).translate(0, 4.4, 0),
+  ].map((g) => g.index ? g.toNonIndexed() : g));
+  const posts = new THREE.InstancedMesh(poleBodyGeo, metal, n);
+  const arms = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.14, 3.1), metal, n);
+  const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(0.54, 0.16, 1.15), lampHeadMat, n);
   const q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   for (let k = 0; k < n; k++) {
     const i = k * STEP, side = (k % 2) ? 1 : -1;
@@ -1441,17 +1506,17 @@ function hasRail(i, s) {
 const TREE_GRID_N = 120;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
 function buildTrees() {
-  const jitter = (g, amt = 0.18) => {
+  const jitter = (g, seed = 0, amt = 0.26) => {
     const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) {
       const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-      const n = Math.sin(vx * 7.3 + vy * 11.1 + vz * 5.7) * amt;
-      p.setXYZ(i, vx * (1 + n), vy * (1 + n * 0.7), vz * (1 + n));
+      const n = noise2(vx * 2.1 + seed, vz * 2.1 + vy * 1.7) * amt;
+      p.setXYZ(i, vx * (1 + n), vy * (1 + n * 0.75), vz * (1 + n));
     }
     g.computeVertexNormals();
     return g;
   };
-  // 1. High-Detail Broadleaf Canopy Tree (root flare, gnarled trunk, 5 branches, 14 jittered foliage clusters)
+  // 1. Subdivided Noise-Displaced Broadleaf Tree (root flare, gnarled trunk, 5 branches, 12 subdivided foliage clusters)
   const oakParts = [
     colorize(new THREE.CylinderGeometry(0.30, 0.54, 0.8, 7).translate(0, 0.4, 0), 0x3d2918),
     colorize(new THREE.CylinderGeometry(0.18, 0.34, 3.2, 7).translate(0, 1.8, 0), 0x4b331f),
@@ -1461,7 +1526,7 @@ function buildTrees() {
     colorize(new THREE.CylinderGeometry(0.08, 0.13, 1.8, 5).rotateX(-0.48).translate(-0.15, 3.5, -0.62), 0x4b331f),
     colorize(new THREE.CylinderGeometry(0.07, 0.11, 1.5, 5).rotateZ(0.25).translate(-0.2, 4.3, 0.1), 0x4b331f),
   ];
-  for (const [cx, cy, cz, rx, ry, rz, col] of [
+  const canopySpecs = [
     [0.0,  4.8,  0.0, 1.9, 1.35, 1.8, 0x17421d],
     [-1.4, 4.1,  0.5, 1.3, 0.95, 1.3, 0x255c27],
     [1.4,  4.2, -0.5, 1.4, 1.00, 1.3, 0x1f5222],
@@ -1474,8 +1539,10 @@ function buildTrees() {
     [1.7,  3.7,  0.7, 0.95, 0.80, 0.95, 0x357a31],
     [0.9,  4.9, -1.2, 1.0, 0.82, 1.0, 0x2d6e2c],
     [-0.9, 4.8,  1.2, 1.0, 0.82, 1.0, 0x3d8536],
-  ]) {
-    oakParts.push(colorize(jitter(new THREE.IcosahedronGeometry(1, 1)).scale(rx, ry, rz).translate(cx, cy, cz), col));
+  ];
+  for (let ci = 0; ci < canopySpecs.length; ci++) {
+    const [cx, cy, cz, rx, ry, rz, col] = canopySpecs[ci];
+    oakParts.push(colorize(jitter(new THREE.IcosahedronGeometry(1, 2), ci * 3.7).scale(rx, ry, rz).translate(cx, cy, cz), col));
   }
   const treeGeo = mergeGeometries(oakParts.map((g) => g.index ? g.toNonIndexed() : g));
 
@@ -1539,15 +1606,26 @@ function buildTrees() {
       treesGroup.add(im);
     }
   }
-  // 3D Grass Tufts along roadsides & grassy hills (chunked & frustum-culled)
-  const tuftGeo = mergeGeometries([
-    colorize(new THREE.ConeGeometry(0.32, 0.95, 3).translate(-0.14, 0.45, 0), 0x2d6a22),
-    colorize(new THREE.ConeGeometry(0.28, 1.15, 3).translate(0.14, 0.55, 0.08), 0x3b7d2a),
-    colorize(new THREE.ConeGeometry(0.25, 0.85, 3).translate(0.0, 0.40, -0.15), 0x22551a),
-  ]);
-  const tuftMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, flatShading: true, envMapIntensity: 0.0 });
+  // Subdivided Curved 3D Grass Blades along roadsides & grassy hills (instanced & frustum-culled)
+  const bladeParts = [];
+  for (let b = 0; b < 5; b++) {
+    const ba = (b / 5) * Math.PI * 2 + 0.3, lean = 0.25 + (b % 2) * 0.14;
+    const bg = new THREE.PlaneGeometry(0.16, 1.05, 1, 3);
+    const bp = bg.attributes.position;
+    for (let vi = 0; vi < bp.count; vi++) {
+      const y = bp.getY(vi) + 0.525, t = y / 1.05;
+      bp.setX(vi, bp.getX(vi) * (1 - t * 0.88));
+      bp.setY(vi, y);
+      bp.setZ(vi, t * t * lean);
+    }
+    bg.computeVertexNormals();
+    bg.rotateY(ba).translate(Math.cos(ba) * 0.16, 0, Math.sin(ba) * 0.16);
+    bladeParts.push(colorize(bg.toNonIndexed(), b % 2 === 0 ? 0x2d6e22 : 0x3f852c));
+  }
+  const tuftGeo = mergeGeometries(bladeParts);
+  const tuftMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, side: THREE.DoubleSide, envMapIntensity: 0.0 });
   const gBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
-  for (let k = 0; k < 3200; k++) {
+  for (let k = 0; k < 4200; k++) {
     const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
     const off = ROAD_W / 2 + 2.2 + Math.pow(Math.random(), 1.8) * 90;
     const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * 10;
@@ -3372,7 +3450,7 @@ const compBlurMat = new THREE.ShaderMaterial({
 // Smooth 1/2-res Bloom (4-tap downsample + soft knee + dual-pass separable Gaussian blur)
 const bloomBrightMat = new THREE.ShaderMaterial({
   depthTest: false, depthWrite: false,
-  uniforms: { tColor: { value: null }, thresh: { value: 1.35 }, px: { value: new THREE.Vector2(1 / 1280, 1 / 720) } },
+  uniforms: { tColor: { value: null }, thresh: { value: 1.22 }, px: { value: new THREE.Vector2(1 / 1280, 1 / 720) } },
   vertexShader: FS_VERT,
   fragmentShader: /* glsl */`
     uniform sampler2D tColor; uniform float thresh; uniform vec2 px; varying vec2 vUv;
