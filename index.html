@@ -2439,8 +2439,13 @@ function attachFerrariToCar(g, bodyGroup, paint, isPlayer, spec) {
   clone.traverse((ch) => {
     if (!ch.isMesh) return;
     ch.castShadow = isPlayer;
-    if (ch.material && (ch.material.name === 'body' || ch.name === 'body')) {
+    const matName = ch.material ? ch.material.name : '';
+    if (matName === 'Body_Color' || matName === 'body' || ch.name === 'body') {
       ch.material = paint;
+    } else if (matName === 'Projector_Glass') {
+      ch.material = g.userData.head;
+    } else if (matName === 'lights_red' || matName === 'Taillight_Glass') {
+      ch.material = g.userData.tail;
     } else if (ch.material && (ch.material.isMeshStandardMaterial || ch.material.isMeshPhysicalMaterial)) {
       if (isPlayer) {
         ch.material = ch.material.clone();
@@ -2488,8 +2493,11 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
   if (envRT) paint.envMap = envRT.texture;
   envMats.push(paint);
 
-  const head = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3de, emissiveIntensity: 1.8 });
-  const tail = new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff1414, emissiveIntensity: 2.0 });
+  const head = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3de, emissiveIntensity: 3.5, roughness: 0.1, metalness: 0.1 });
+  const tail = new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1414, emissiveIntensity: 3.5, roughness: 0.15, metalness: 0.1 });
+  g.userData.paint = paint;
+  g.userData.head = head;
+  g.userData.tail = tail;
 
   let flames = null, flameLight = null, neonMat = null, neonLight = null;
   const flameZ = (spec && spec.shape === 'truck') ? -2.62 : -2.26;
@@ -2512,16 +2520,6 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
     }
 
     neonMat = new THREE.MeshStandardMaterial({ color: 0x00f5ff, emissive: 0x00f5ff, emissiveIntensity: 6.5 });
-    for (const s of [-1, 1]) {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 2.0), neonMat);
-      strip.position.set(0.92 * s, 0.19, 0);
-      g.add(strip);
-    }
-    const fStrip = new THREE.Mesh(new THREE.BoxGeometry(1.70, 0.03, 0.04), neonMat);
-    fStrip.position.set(0, 0.18, 2.15);
-    const rStrip = new THREE.Mesh(new THREE.BoxGeometry(1.50, 0.03, 0.04), neonMat);
-    rStrip.position.set(0, 0.20, flameZ + 0.12);
-    g.add(fStrip, rStrip);
     if (isPlayer) {
       neonLight = new THREE.PointLight(0x00f5ff, 35, 16, 1.8);
       neonLight.position.set(0, 0.25, 0);
