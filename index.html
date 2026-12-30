@@ -1000,13 +1000,13 @@ function makeRoadTextures() {
   const c = cv.getContext('2d');
   const rv = document.createElement('canvas'); rv.width = W; rv.height = H;
   const r = rv.getContext('2d');
-  // Weathered concrete base (roughness ~ 0.85 -> blurry diffuse reflection on normal road)
+  // Damp weathered concrete base (roughness ~ 0.72 -> soft, subtle blurry reflection on normal road)
   c.fillStyle = '#363a42'; c.fillRect(0, 0, W, H);
-  r.fillStyle = 'rgb(218,218,218)'; r.fillRect(0, 0, W, H);
+  r.fillStyle = 'rgb(184,184,184)'; r.fillRect(0, 0, W, H);
   for (let k = 0; k < 11000; k++) {
     const g = 40 + Math.random() * 44 | 0, x = Math.random() * W, y = Math.random() * H;
     c.fillStyle = `rgba(${g},${g + 2},${g + 6},0.55)`; c.fillRect(x, y, 2, 2);
-    const rr = 195 + Math.random() * 45 | 0; r.fillStyle = `rgb(${rr},${rr},${rr})`; r.fillRect(x, y, 2, 2);
+    const rr = 165 + Math.random() * 50 | 0; r.fillStyle = `rgb(${rr},${rr},${rr})`; r.fillRect(x, y, 2, 2);
   }
   // Concrete slab expansion joints
   c.fillStyle = 'rgba(14,16,20,0.55)';
@@ -1028,10 +1028,10 @@ function makeRoadTextures() {
     rg.addColorStop(0, 'rgba(140,140,140,0)'); rg.addColorStop(0.5, 'rgba(155,155,155,0.92)'); rg.addColorStop(1, 'rgba(140,140,140,0)');
     r.fillStyle = rg; r.fillRect(x - 18, 0, 36, H);
   }
-  // Organic, irregularly shaped mirror-smooth water puddles (roughness ~ 0.008)
+  // Fewer, larger organic irregularly shaped mirror-smooth water puddles
   ROAD_PUDDLES.length = 0;
-  for (let k = 0; k < 42; k++) {
-    const px = 32 + Math.random() * (W - 64), py = Math.random() * H, pr = 14 + Math.random() * 28;
+  for (let k = 0; k < 18; k++) {
+    const px = 36 + Math.random() * (W - 72), py = Math.random() * H, pr = 24 + Math.random() * 34;
     const p1 = Math.random() * 6.28, p2 = Math.random() * 6.28, p3 = Math.random() * 6.28;
     ROAD_PUDDLES.push({ u: px / W, v: 1 - py / H, r: pr / H, rMax: (pr * 1.15) / H, p1, p2, p3 });
     const traceOrganic = (ctx, ox, oy, scale) => {
@@ -1099,7 +1099,7 @@ function buildRoadMesh() {
   const tex = makeRoadTextures();
   roadMat = new THREE.MeshStandardMaterial({
     map: tex.map, roughnessMap: tex.rough, normalMap: tex.normal, normalScale: new THREE.Vector2(0.85, 0.85),
-    roughness: 1.0, metalness: 0.06, envMapIntensity: 1.35,
+    roughness: 1.0, metalness: 0.10, envMapIntensity: 1.75,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   roadMat.onBeforeCompile = (shader) => {
