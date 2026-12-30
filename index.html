@@ -1787,7 +1787,7 @@ function loadRealFoliageAssets() {
     const parts = [];
     let grassMat = null;
     gltf.scene.traverse((ch) => {
-      if (ch.isMesh && ch.geometry && parts.length < 2) {
+      if (ch.isMesh && ch.geometry && parts.length < 1) {
         const g = ch.geometry.clone();
         g.scale(1.9, 2.2, 1.9);
         parts.push(g.index ? g.toNonIndexed() : g);
@@ -1817,7 +1817,7 @@ function loadRealFoliageAssets() {
     const parts = [];
     let fernMat = null;
     gltf.scene.traverse((ch) => {
-      if (ch.isMesh && ch.geometry && parts.length < 2) {
+      if (ch.isMesh && ch.geometry && parts.length < 1) {
         const g = ch.geometry.clone();
         g.scale(1.45, 1.45, 1.45);
         parts.push(g.index ? g.toNonIndexed() : g);
@@ -1925,7 +1925,7 @@ function buildWater() {
 const _mirror = new THREE.Matrix4(), _flipX = new THREE.Matrix4().makeScale(-1, 1, 1);
 let frameIdx = 0;
 function renderReflection() {
-  if (!CFG.refl || !water || camera.position.y < WATER) return;
+  if (!CFG.refl || !water || camera.position.y < WATER || camera.position.y > WATER + 55) return;
   if (CFG.reflSkip > 0 && (frameIdx % (CFG.reflSkip + 1)) !== 0) return;
   _mirror.set(1, 0, 0, 0, 0, -1, 0, 2 * WATER, 0, 0, 1, 0, 0, 0, 0, 1);
   reflCam.matrixWorld.multiplyMatrices(_mirror, camera.matrixWorld);
@@ -2499,71 +2499,8 @@ function enterShowroom() {
   carMesh.quaternion.identity();
 }
 
-let FERRARI_TEMPLATE = null;
-const CAR_UPGRADE_QUEUE = [];
-
-function attachFerrariToCar(g, bodyGroup, paint, isPlayer, spec) {
-  while (bodyGroup.children.length) bodyGroup.remove(bodyGroup.children[0]);
-  const clone = FERRARI_TEMPLATE.clone(true);
-  clone.rotation.y = Math.PI;
-  if (spec && spec.shape === 'truck') clone.scale.set(1.12, 1.24, 1.12);
-  else if (spec && spec.shape === 'suv') clone.scale.set(1.06, 1.18, 1.04);
-  clone.traverse((ch) => {
-    if (!ch.isMesh) return;
-    ch.frustumCulled = true;
-    const matName = ch.material ? ch.material.name : '';
-    if (!isPlayer && (matName === 'Carpet' || matName === 'Leather' || matName === 'Leather_red' || matName === 'Interior_dark' || matName === 'Interior_light' || matName === 'steering_trim' || matName === 'steering_red_lights' || matName === 'Ferrari_Yellow')) {
-      ch.visible = false;
-      return;
-    }
-    ch.castShadow = isPlayer && (matName === 'Body_Color' || matName === 'body' || ch.name === 'body' || ch.name.startsWith('wheel_'));
-    if (matName === 'Body_Color' || matName === 'body' || ch.name === 'body') {
-      ch.material = paint;
-    } else if (matName === 'Projector_Glass') {
-      ch.material = g.userData.head;
-    } else if (matName === 'lights_red' || matName === 'Taillight_Glass') {
-      ch.material = g.userData.tail;
-    } else if (ch.material && (ch.material.isMeshStandardMaterial || ch.material.isMeshPhysicalMaterial)) {
-      if (isPlayer) {
-        ch.material = ch.material.clone();
-        if (envRT) ch.material.envMap = envRT.texture;
-        ch.material.envMapIntensity = 1.8;
-        envMats.push(ch.material);
-      } else {
-        if (envRT) ch.material.envMap = envRT.texture;
-        ch.material.envMapIntensity = 1.1;
-      }
-    }
-  });
-  const wNames = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'];
-  const wheels = [], pivots = [];
-  for (const wn of wNames) {
-    const w = clone.getObjectByName(wn);
-    if (!w) continue;
-    w.rotation.order = 'YXZ';
-    wheels.push({ rotation: { get x() { return -w.rotation.x; }, set x(v) { w.rotation.x = -v; } } });
-    if (wn === 'wheel_fl' || wn === 'wheel_fr') pivots.push(w);
-  }
-  bodyGroup.add(clone);
-  g.userData.wheels = wheels;
-  g.userData.pivots = pivots;
-  g.userData.lod0 = bodyGroup;
-}
-
-function loadRealCarModel() {
-  gltfLoader.load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/ferrari.glb', (gltf) => {
-    FERRARI_TEMPLATE = gltf.scene;
-    for (const item of CAR_UPGRADE_QUEUE) {
-      if (item.g.parent) attachFerrariToCar(item.g, item.bodyGroup, item.paint, item.isPlayer, item.spec);
-    }
-    CAR_UPGRADE_QUEUE.length = 0;
-  }, undefined, () => {});
-}
-
 function makeCar(color, isPlayer, spec = null, hasEffects = false) {
   const g = new THREE.Group();
-  const bodyGroup = new THREE.Group();
-  g.add(bodyGroup);
   const geos = ((isPlayer || hasEffects) && spec) ? buildPlayerAero(spec) : CAR_GEOS;
   const paint = isPlayer
     ? new THREE.MeshPhysicalMaterial({ color, metalness: 0.72, roughness: 0.14, clearcoat: 1.0, clearcoatRoughness: 0.015, envMapIntensity: 2.8 })
@@ -2571,16 +2508,20 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
   if (envRT) paint.envMap = envRT.texture;
   envMats.push(paint);
 
-  const head = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3de, emissiveIntensity: 3.5, roughness: 0.1, metalness: 0.1 });
-  const tail = new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1414, emissiveIntensity: 3.5, roughness: 0.15, metalness: 0.1 });
-  g.userData.paint = paint;
-  g.userData.head = head;
-  g.userData.tail = tail;
+  const addM = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = isPlayer; g.add(m); return m; };
+  addM(geos.paint, paint);
+  addM(geos.glass, SHARED_CAR_MATS.glass);
+  addM(geos.carbon, SHARED_CAR_MATS.carbon);
+  addM(geos.chrome, SHARED_CAR_MATS.chrome);
+
+  const head = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3de, emissiveIntensity: 1.8 });
+  const tail = new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff1414, emissiveIntensity: 2.0 });
+  addM(geos.head, head);
+  addM(geos.tail || CAR_GEOS.tail, tail);
 
   let flames = null, flameLight = null, neonMat = null, neonLight = null;
   const flameZ = (spec && spec.shape === 'truck') ? -2.62 : -2.26;
   if (isPlayer || hasEffects) {
-    // Realistic animated turbulent plasma/fire exhaust plumes (crossed-quad planes per tip)
     flames = new THREE.Group();
     const fPlane1 = new THREE.PlaneGeometry(0.32, 1.25).translate(0, 0.625, 0).rotateX(-Math.PI / 2);
     const fPlane2 = new THREE.PlaneGeometry(0.32, 1.25).translate(0, 0.625, 0).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2);
@@ -2598,6 +2539,16 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
     }
 
     neonMat = new THREE.MeshStandardMaterial({ color: 0x00f5ff, emissive: 0x00f5ff, emissiveIntensity: 6.5 });
+    for (const s of [-1, 1]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 2.0), neonMat);
+      strip.position.set(0.92 * s, 0.19, 0);
+      g.add(strip);
+    }
+    const fStrip = new THREE.Mesh(new THREE.BoxGeometry(1.70, 0.03, 0.04), neonMat);
+    fStrip.position.set(0, 0.18, 2.15);
+    const rStrip = new THREE.Mesh(new THREE.BoxGeometry(1.50, 0.03, 0.04), neonMat);
+    rStrip.position.set(0, 0.20, flameZ + 0.12);
+    g.add(fStrip, rStrip);
     if (isPlayer) {
       neonLight = new THREE.PointLight(0x00f5ff, 35, 16, 1.8);
       neonLight.position.set(0, 0.25, 0);
@@ -2605,41 +2556,27 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
     }
   }
 
+  const wType = isPlayer && customWheel !== 'stock' ? customWheel : ((spec && spec.wheel) || 'sport');
+  const rimMatUse = isPlayer ? playerRimMat : SHARED_CAR_MATS.rim;
+  const tireG = wType === 'offroad' ? CAR_GEOS.offTire : (wType === 'suv' ? CAR_GEOS.suvTire : CAR_GEOS.tire);
+  const rimG = wType === 'offroad' ? CAR_GEOS.offRim : (wType === 'suv' ? CAR_GEOS.suvRim : CAR_GEOS.rim);
+  const wy = wType === 'offroad' ? 0.47 : (wType === 'suv' ? 0.415 : 0.36);
+  const wx = wType === 'offroad' ? 1.00 : 0.92;
+  const axles = (spec && spec.axles === 3) ? [1.62, -0.96, -2.06] : [1.38, -1.38];
+
   const wheels = [], pivots = [];
-  if (FERRARI_TEMPLATE) {
-    attachFerrariToCar(g, bodyGroup, paint, isPlayer, spec);
-  } else {
-    const addM = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = isPlayer; bodyGroup.add(m); return m; };
-    addM(geos.paint, paint);
-    addM(geos.glass, SHARED_CAR_MATS.glass);
-    addM(geos.carbon, SHARED_CAR_MATS.carbon);
-    addM(geos.chrome, SHARED_CAR_MATS.chrome);
-    addM(geos.head, head);
-    addM(geos.tail || CAR_GEOS.tail, tail);
-
-    const wType = isPlayer && customWheel !== 'stock' ? customWheel : ((spec && spec.wheel) || 'sport');
-    const rimMatUse = isPlayer ? playerRimMat : SHARED_CAR_MATS.rim;
-    const tireG = wType === 'offroad' ? CAR_GEOS.offTire : (wType === 'suv' ? CAR_GEOS.suvTire : CAR_GEOS.tire);
-    const rimG = wType === 'offroad' ? CAR_GEOS.offRim : (wType === 'suv' ? CAR_GEOS.suvRim : CAR_GEOS.rim);
-    const wy = wType === 'offroad' ? 0.47 : (wType === 'suv' ? 0.415 : 0.36);
-    const wx = wType === 'offroad' ? 1.00 : 0.92;
-    const axles = (spec && spec.axles === 3) ? [1.62, -0.96, -2.06] : [1.38, -1.38];
-
-    for (const az of axles) for (const sx of [1, -1]) {
-      const x = wx * sx;
-      const pivot = new THREE.Group(); pivot.position.set(x, wy, az);
-      const cal = new THREE.Mesh(CAR_GEOS.caliper, SHARED_CAR_MATS.caliper);
-      if (x < 0) cal.rotation.y = Math.PI;
-      pivot.add(cal);
-      const w = new THREE.Group();
-      const rim = new THREE.Mesh(rimG, rimMatUse);
-      if (x < 0) rim.rotation.y = Math.PI;
-      w.add(new THREE.Mesh(tireG, SHARED_CAR_MATS.tire), rim);
-      pivot.add(w); bodyGroup.add(pivot);
-      wheels.push(w); if (az > 0) pivots.push(pivot);
-    }
-    g.userData.wheels = wheels; g.userData.pivots = pivots;
-    CAR_UPGRADE_QUEUE.push({ g, bodyGroup, paint, isPlayer, spec });
+  for (const az of axles) for (const sx of [1, -1]) {
+    const x = wx * sx;
+    const pivot = new THREE.Group(); pivot.position.set(x, wy, az);
+    const cal = new THREE.Mesh(CAR_GEOS.caliper, SHARED_CAR_MATS.caliper);
+    if (x < 0) cal.rotation.y = Math.PI;
+    pivot.add(cal);
+    const w = new THREE.Group();
+    const rim = new THREE.Mesh(rimG, rimMatUse);
+    if (x < 0) rim.rotation.y = Math.PI;
+    w.add(new THREE.Mesh(tireG, SHARED_CAR_MATS.tire), rim);
+    pivot.add(w); g.add(pivot);
+    wheels.push(w); if (az > 0) pivots.push(pivot);
   }
 
   if (isPlayer) {
@@ -2653,20 +2590,9 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
     }
     g.userData.lights = lights;
   }
-  g.userData.paint = paint;
+  g.userData.wheels = wheels; g.userData.pivots = pivots; g.userData.paint = paint;
   g.userData.head = head; g.userData.tail = tail; g.userData.flames = flames;
   g.userData.flameLight = flameLight; g.userData.neonMat = neonMat; g.userData.neonLight = neonLight;
-  if (!isPlayer) {
-    const lod1 = new THREE.Group();
-    const addL1 = (geo, mat) => { const m = new THREE.Mesh(geo, mat); lod1.add(m); };
-    addL1(CAR_GEOS.paint, paint);
-    addL1(CAR_GEOS.glass, SHARED_CAR_MATS.glass);
-    addL1(CAR_GEOS.head, head);
-    addL1(CAR_GEOS.tail, tail);
-    lod1.visible = false;
-    g.add(lod1);
-    g.userData.lod1 = lod1;
-  }
   return g;
 }
 
@@ -3844,7 +3770,7 @@ function makeTargets() {
   rtA = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
   rtB = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
   reflRT = new THREE.WebGLRenderTarget(Math.max(2, Math.floor(w * CFG.reflScale)), Math.max(2, Math.floor(h * CFG.reflScale)), { type: THREE.HalfFloatType });
-  bloomW = Math.max(2, Math.floor(w * 0.5)); bloomH = Math.max(2, Math.floor(h * 0.5));
+  bloomW = Math.max(2, Math.floor(w * 0.35)); bloomH = Math.max(2, Math.floor(h * 0.35));
   bloomRT1 = new THREE.WebGLRenderTarget(bloomW, bloomH, { type: THREE.HalfFloatType, depthBuffer: false });
   bloomRT2 = new THREE.WebGLRenderTarget(bloomW, bloomH, { type: THREE.HalfFloatType, depthBuffer: false });
   bloomBrightMat.uniforms.px.value.set(1 / w, 1 / h);
@@ -4878,7 +4804,7 @@ function scheduleNext() {
 function loopStep() {
   scheduleNext();
   const now = performance.now();
-  if (CFG.fpsCap > 0 && (now - lastNow) < (1000 / CFG.fpsCap - 0.35)) return;
+  if (CFG.fpsCap > 0 && CFG.fpsCap < 60 && (now - lastNow) < (1000 / CFG.fpsCap - 0.35)) return;
   const rawDt = Math.max(0.0001, (now - lastNow) * 0.001);
   lastNow = now;
   const dt = paused ? 0 : Math.min(rawDt, 0.05);
@@ -4900,11 +4826,11 @@ function loopStep() {
       }
       for (let i = 0; i < grassInstancedMeshes.length; i++) {
         const gm = grassInstancedMeshes[i];
-        gm.visible = ((gm.userData.cx - gx) ** 2 + (gm.userData.cz - gz) ** 2) < 48400;
+        gm.visible = ((gm.userData.cx - gx) ** 2 + (gm.userData.cz - gz) ** 2) < 16900;
       }
       for (let i = 0; i < fernInstancedMeshes.length; i++) {
         const fm = fernInstancedMeshes[i];
-        fm.visible = ((fm.userData.cx - gx) ** 2 + (fm.userData.cz - gz) ** 2) < 48400;
+        fm.visible = ((fm.userData.cx - gx) ** 2 + (fm.userData.cz - gz) ** 2) < 12100;
       }
     }
   }
@@ -4977,7 +4903,6 @@ function loopStep() {
     buildRoadMesh();
     buildTrees();
     loadRealFoliageAssets();
-    loadRealCarModel();
     buildWater();
     buildShowroomStage();
     spawnTraffic();
