@@ -977,13 +977,13 @@ function makeRoadTextures() {
   const c = cv.getContext('2d');
   const rv = document.createElement('canvas'); rv.width = W; rv.height = H;
   const r = rv.getContext('2d');
-  // Weathered concrete base (matte concrete roughness ~ 0.76)
+  // Weathered concrete base (roughness ~ 0.85 -> blurry diffuse reflection on normal road)
   c.fillStyle = '#363a42'; c.fillRect(0, 0, W, H);
-  r.fillStyle = 'rgb(195,195,195)'; r.fillRect(0, 0, W, H);
+  r.fillStyle = 'rgb(218,218,218)'; r.fillRect(0, 0, W, H);
   for (let k = 0; k < 11000; k++) {
     const g = 40 + Math.random() * 44 | 0, x = Math.random() * W, y = Math.random() * H;
     c.fillStyle = `rgba(${g},${g + 2},${g + 6},0.55)`; c.fillRect(x, y, 2, 2);
-    const rr = 165 + Math.random() * 55 | 0; r.fillStyle = `rgb(${rr},${rr},${rr})`; r.fillRect(x, y, 2, 2);
+    const rr = 195 + Math.random() * 45 | 0; r.fillStyle = `rgb(${rr},${rr},${rr})`; r.fillRect(x, y, 2, 2);
   }
   // Concrete slab expansion joints
   c.fillStyle = 'rgba(14,16,20,0.55)';
@@ -1055,10 +1055,9 @@ const lamps = [];
 let lampHeadMat, chevronMat, roadMat = null;
 function buildRoadMesh() {
   const tex = makeRoadTextures();
-  roadMat = new THREE.MeshPhysicalMaterial({
-    map: tex.map, roughnessMap: tex.rough, normalMap: tex.normal, normalScale: new THREE.Vector2(1.05, 1.05),
-    roughness: 0.12, metalness: 0.36,
-    clearcoat: 1.0, clearcoatRoughness: 0.03, envMapIntensity: 5.5,
+  roadMat = new THREE.MeshStandardMaterial({
+    map: tex.map, roughnessMap: tex.rough, normalMap: tex.normal, normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 1.0, metalness: 0.06, envMapIntensity: 1.35,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   envMats.push(roadMat);
@@ -3623,11 +3622,11 @@ const compBlurMat = new THREE.ShaderMaterial({
         vec2 ruv = vec2(uv.x, clamp(uv.y + float(s) * 0.075, 0.01, 0.98));
         vec3 sc = texture2D(tColor, ruv).rgb;
         float lum = max(sc.r, max(sc.g, sc.b));
-        float w = smoothstep(0.75, 2.2, lum) * (1.0 - float(s) / 5.0);
+        float w = smoothstep(1.2, 2.8, lum) * (1.0 - float(s) / 5.0);
         refl += sc * w;
         wSum += w;
       }
-      return base + (wSum > 0.01 ? (refl / max(wSum, 1.0)) * 0.28 * roadMask : vec3(0.0));
+      return base + (wSum > 0.01 ? (refl / max(wSum, 1.0)) * 0.10 * roadMask : vec3(0.0));
     }
     void main() {
       float d = texture2D(tDepth, vUv).x;
