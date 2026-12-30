@@ -1085,7 +1085,7 @@ const RIPPLE_N = 8;
 const rippleUniforms = Array.from({ length: RIPPLE_N }, () => new THREE.Vector4(0, 0, 1, 0));
 
 const lamps = [];
-let lampHeadMat, chevronMat, roadMat = null;
+let lampHeadMat, chevronMat, roadMat = null, puddleWaterMat = null;
 function buildRoadMesh() {
   const tex = makeRoadTextures();
   roadMat = new THREE.MeshStandardMaterial({
@@ -1093,14 +1093,21 @@ function buildRoadMesh() {
     roughness: 1.0, metalness: 0.10, envMapIntensity: 1.75,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
-  roadMat.onBeforeCompile = (shader) => {
+  puddleWaterMat = new THREE.MeshStandardMaterial({
+    color: 0x0b1622, roughness: 0.012, metalness: 0.18, envMapIntensity: 2.8,
+    transparent: true, opacity: 0.46, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+  });
+  const rippleOnBeforeCompile = (isPuddleMesh) => (shader) => {
     shader.uniforms.uRipples = { value: rippleUniforms };
+    shader.uniforms.uTime = fogMat.uniforms.time;
     shader.vertexShader = 'varying vec3 vRoadWPos;\n' +
       shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = 'uniform vec4 uRipples[8];\nvarying vec3 vRoadWPos;\n' +
+    shader.fragmentShader = 'uniform vec4 uRipples[8];\nuniform float uTime;\nvarying vec3 vRoadWPos;\n' +
       shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        float puddleMask = 1.0 - smoothstep(0.06, 0.22, roughnessFactor);
+        float puddleMask = ${isPuddleMesh ? '1.0' : '1.0 - smoothstep(0.06, 0.22, roughnessFactor)'};
         if (puddleMask > 0.01) {
+          ${isPuddleMesh ? 'float wr = sin(vRoadWPos.x * 9.0 + uTime * 3.2) * cos(vRoadWPos.z * 9.0 - uTime * 2.6) * 0.025; normal = normalize(normal + (viewMatrix * vec4(wr, 0.0, wr, 0.0)).xyz);' : ''}
           for (int i = 0; i < 8; i++) {
             vec4 rp = uRipples[i];
             if (rp.w > 0.5) {
@@ -1117,7 +1124,9 @@ function buildRoadMesh() {
           }
         }`);
   };
-  envMats.push(roadMat);
+  roadMat.onBeforeCompile = rippleOnBeforeCompile(false);
+  puddleWaterMat.onBeforeCompile = rippleOnBeforeCompile(true);
+  envMats.push(roadMat, puddleWaterMat);
 
   // Split road & guardrails into 48 frustum-culled chunks with 3D cross-road camber & surface displacement
   const RCHUNKS = 48, RSUB = 4;
@@ -1175,6 +1184,43 @@ function buildRoadMesh() {
     rm.receiveShadow = true;
     rm.matrixAutoUpdate = false; rm.updateMatrix();
     scene.add(rm);
+  }
+
+  // 3D Raised Water-Meniscus Puddle Meshes along road (purely visual, road hitbox untouched!)
+  const pShapeParts = [];
+  for (let i = 4; i < M - 4; i += 14) {
+    const v = (((i * SP / 40) % 1) + 1) % 1;
+    const w = roadWidthAt(i);
+    for (let pi = 0; pi < ROAD_PUDDLES.length; pi++) {
+      const pd = ROAD_PUDDLES[pi];
+      let dv = Math.abs(v - pd.v);
+      if (dv > 0.5) dv = 1 - dv;
+      if (dv < 0.032) {
+        const lat = (pd.u - 0.5) * w;
+        const px = RX[i] + NX[i] * lat, pz = RZ[i] + NZ[i] * lat;
+        const py = RY[i] + 0.055 + (1 - ((pd.u * 2 - 1) ** 2)) * 0.045;
+        const sh = new THREE.Shape();
+        const radScale = pd.r * 36;
+        for (let s = 0; s <= 16; s++) {
+          const a = (s / 16) * Math.PI * 2;
+          const rr = radScale * (0.72 + 0.20 * Math.sin(3 * a + pd.p1) + 0.14 * Math.cos(5 * a + pd.p2) + 0.08 * Math.sin(2 * a + pd.p3));
+          const x = Math.cos(a) * rr * 0.72, y = Math.sin(a) * rr;
+          if (s === 0) sh.moveTo(x, y); else sh.lineTo(x, y);
+        }
+        const pg = new THREE.ShapeGeometry(sh, 1).rotateX(-Math.PI / 2);
+        pg.rotateY(Math.atan2(TX[i], TZ[i]));
+        pg.translate(px, py, pz);
+        pShapeParts.push(pg.toNonIndexed());
+        break;
+      }
+    }
+  }
+  if (pShapeParts.length) {
+    const pGeo = mergeGeometries(pShapeParts);
+    pGeo.computeBoundingSphere();
+    const pMesh = new THREE.Mesh(pGeo, puddleWaterMat);
+    pMesh.matrixAutoUpdate = false; pMesh.updateMatrix();
+    scene.add(pMesh);
   }
 
   // Continuous galvanized steel highway guardrails with open dirt pull-off gaps (chunked & frustum-culled)
@@ -1444,7 +1490,7 @@ function makeTerrainMaterial() {
         float grass = smoothstep(0.42, 0.70, twn.y + (nBig - 0.5) * 0.28 + eroMask);
         vec3 rock = mix(vec3(0.24, 0.23, 0.21), vec3(0.38, 0.36, 0.33), fract(vWPos.y * 0.05 + nBig)) * (0.72 + 0.5 * nSm);
         vec3 grassBase = mix(vec3(0.14, 0.42, 0.11), vec3(0.22, 0.56, 0.15), nBig);
-        vec3 grassC = grassBase * (0.92 + 0.12 * nSm);
+        vec3 grassC = grassBase;
         vec3 sandC = vec3(0.84, 0.75, 0.54) * (0.9 + 0.12 * nSm);
         vec3 snowC = vec3(0.91, 0.94, 0.99) * (0.94 + 0.06 * nSm);
         float mtnSnow = smoothstep(uWater + 85.0, uWater + 185.0, vWPos.y) * smoothstep(0.35, 0.72, twn.y + (nBig - 0.5) * 0.30 + eroMask);
@@ -1460,7 +1506,7 @@ function makeTerrainMaterial() {
       `)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tRough;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        if (tDist < 65.0) {
+        if (tDist < 65.0 && grass < 0.35) {
           float fade = 1.0 - smoothstep(25.0, 65.0, tDist);
           float hDet = tn3(vWPos * mix(0.45, 2.5, tSnow)) * mix(1.0, 0.85, tSnow) * fade * (1.0 - shore);
           vec3 dpdx = dFdx(vWPos), dpdy = dFdy(vWPos);
@@ -3796,7 +3842,7 @@ const compBlurMat = new THREE.ShaderMaterial({
       vec2 vel = ((vUv - puv) * strength + radVel) * carMask;
       float l = length(vel);
       if (l < 0.0008) { gl_FragColor = vec4(centerCol, 1.0); return; }
-      if (l > 0.075) vel *= 0.075 / l;
+      if (l > 0.042) vel *= 0.042 / l;
       vec3 c = vec3(0.0);
       for (int i = 0; i < 8; i++) {
         vec2 tuv = clamp(vUv + vel * (float(i) / 7.0 - 0.5), 0.001, 0.999);
@@ -4047,6 +4093,10 @@ function applyTime(idx) {
   gradeMat.uniforms.exposure.value = P.exp;
   gradeMat.uniforms.tint.value.set(P.tint[0], P.tint[1], P.tint[2]);
   const isDark = P.lamps > 1;
+  if (roadMat) roadMat.envMapIntensity = isDark ? 2.45 : 1.35;
+  if (puddleWaterMat) puddleWaterMat.envMapIntensity = isDark ? 3.4 : 2.2;
+  bloomBrightMat.uniforms.thresh.value = isDark ? 0.98 : 1.36;
+  gradeMat.uniforms.bloomStrength.value = CFG.bloomAmt * (isDark ? 1.18 : 0.65);
   lampHeadMat.emissiveIntensity = isDark ? 14 : (P.lamps > 0 ? 3 : 0);
   chevronMat.emissiveIntensity = isDark ? 2.8 : 0.35;
   for (const l of carMesh.userData.lights) l.intensity = P.hl * 145;
@@ -4249,7 +4299,15 @@ function initAudio() {
   const sr = ctx.createOscillator(); sr.type = 'sawtooth';
   const srf = ctx.createBiquadFilter(); srf.type = 'lowpass'; srf.frequency.value = 1350;
   const srg = ctx.createGain(); srg.gain.value = 0;
-  o1.connect(f); o2.connect(g2); g2.connect(f); f.connect(g); g.connect(ctx.destination);
+  // WaveShaper exhaust saturator + sub-bass cylinder pulse for throaty engine growl
+  const ws = ctx.createWaveShaper();
+  const curve = new Float32Array(256);
+  for (let i = 0; i < 256; i++) { const x = (i * 2) / 256 - 1; curve[i] = Math.tanh(x * 2.4); }
+  ws.curve = curve;
+  const oSub = ctx.createOscillator(); oSub.type = 'sine';
+  const gSub = ctx.createGain(); gSub.gain.value = 0.55;
+  o1.connect(ws); o2.connect(g2); g2.connect(ws); oSub.connect(gSub); gSub.connect(ws);
+  ws.connect(f); f.connect(g); g.connect(ctx.destination);
   tb.connect(tbg); tbg.connect(ctx.destination);
   ns.connect(nf); nf.connect(ng); ng.connect(ctx.destination);
   sr.connect(srf); srf.connect(srg); srg.connect(ctx.destination);
@@ -4265,8 +4323,8 @@ function initAudio() {
   const whooshFilter = ctx.createBiquadFilter(); whooshFilter.type = 'bandpass'; whooshFilter.frequency.value = 450; whooshFilter.Q.value = 0.85;
   const whooshGain = ctx.createGain(); whooshGain.gain.value = 0;
   whooshFilter.connect(whooshGain); whooshGain.connect(ctx.destination);
-  o1.start(); o2.start(); tb.start(); ns.start(); sr.start();
-  audio = { ctx, o1, o2, g2, f, g, tb, tbg, nf, ng, sr, srg, bfBuf, bfOg, bfFilter, bfNg, windBuf: buf, whooshFilter, whooshGain };
+  o1.start(); o2.start(); oSub.start(); tb.start(); ns.start(); sr.start();
+  audio = { ctx, o1, o2, oSub, g2, f, g, tb, tbg, nf, ng, sr, srg, bfBuf, bfOg, bfFilter, bfNg, windBuf: buf, whooshFilter, whooshGain };
   applyCarSound();
 }
 function updateAudio() {
@@ -4275,6 +4333,7 @@ function updateAudio() {
   const t = audio.ctx.currentTime, freq = (car.rpm / 60 * 2) * CAR_SPECS[carIdx].pitch;
   audio.o1.frequency.setTargetAtTime(freq, t, 0.04);
   audio.o2.frequency.setTargetAtTime(freq * S.mult, t, 0.04);
+  if (audio.oSub) audio.oSub.frequency.setTargetAtTime(freq * 0.5, t, 0.04);
   audio.f.frequency.setTargetAtTime(S.fBase + car.rpm * S.fScale + car.throttle * 550, t, 0.05);
   audio.tb.frequency.setTargetAtTime(1400 + car.boost * 2400, t, 0.06);
   const isMute = muted || paused || !started;
