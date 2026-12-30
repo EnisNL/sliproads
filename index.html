@@ -509,22 +509,22 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 // =====================================================================================
 const CFG = {
   fpsCap: 60,         // locked 60 FPS by default (changeable in Graphics [P])
-  resScale: 0.72,     // crisp & fast for 60 FPS
+  resScale: 0.75,     // crisp & fast for 60 FPS
   maxDPR: 1.0,
-  far: 1150,
+  far: 1100,
   fog: true,
-  fogScale: 0.28,
+  fogScale: 0.25,
   refl: true,
-  reflScale: 0.25,
-  reflSkip: 4,
-  shadowSkip: 3,
+  reflScale: 0.45,    // crisp 45%-res planar water reflections
+  reflSkip: 1,        // updated every 2nd frame (<1ms because foliage is hidden in refl)
+  shadowSkip: 4,
   blur: true,
   blurAmt: 1.0,
   bloom: true,
-  bloomAmt: 0.56,
+  bloomAmt: 0.60,
   fovBase: 62,
   grade: true,
-  shadowSize: 512,    // fast shadows updated every 4th frame
+  shadowSize: 512,    // fast shadows updated every 5th frame
   timeIdx: 0,
 };
 
@@ -1379,8 +1379,8 @@ function makeTerrainMaterial() {
         vec3 twn = normalize(vWN);
         float tDist = length(vWPos - cameraPosition);
         float nBig = tfbm(vWPos * 0.018);
-        float nSm = (tDist < 240.0) ? tn3(vWPos * 0.42) : 0.5;
-        float nBlade = (tDist < 130.0) ? tn3(vWPos * 2.8) : 0.5;
+        float nSm = (tDist < 140.0) ? tn3(vWPos * 0.42) : 0.5;
+        float nBlade = (tDist < 80.0) ? tn3(vWPos * 2.8) : 0.5;
         float eroMask = clamp(vEro * 0.28, -0.38, 0.38);
         float shore = 1.0 - smoothstep(uWater + 0.3, uWater + 4.8, vWPos.y);
         float grass = smoothstep(0.42, 0.70, twn.y + (nBig - 0.5) * 0.28 + eroMask);
@@ -1402,8 +1402,8 @@ function makeTerrainMaterial() {
       `)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tRough;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        if (tDist < 105.0) {
-          float fade = 1.0 - smoothstep(35.0, 105.0, tDist);
+        if (tDist < 65.0) {
+          float fade = 1.0 - smoothstep(25.0, 65.0, tDist);
           float hDet = tn3(vWPos * mix(0.45, 2.5, tSnow)) * mix(1.0, 0.85, tSnow) * fade * (1.0 - shore);
           vec3 dpdx = dFdx(vWPos), dpdy = dFdy(vWPos);
           vec3 r1 = cross(dpdy, twn), r2 = cross(twn, dpdx);
@@ -1661,7 +1661,7 @@ function buildTrees() {
   });
 
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.80, flatShading: false, envMapIntensity: 0.15 });
-  const COUNT = 2200, CHUNKS = 12, CSZ = SIZE / CHUNKS;
+  const COUNT = 1600, CHUNKS = 12, CSZ = SIZE / CHUNKS;
   const buckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const pBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   for (let ci = 0; ci < CHUNKS * CHUNKS; ci++) shrubBuckets.push([]);
@@ -2586,7 +2586,7 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
 // =====================================================================================
 // 100% GPU SNOW PARTICLES (0.0ms CPU cost per frame!)
 // =====================================================================================
-const SN = 4200, SB = 48;
+const SN = 1800, SB = 48;
 const snowSeed = new Float32Array(SN * 3);
 for (let i = 0; i < SN; i++) {
   snowSeed[i * 3] = Math.random() * 2 * SB;
@@ -3563,13 +3563,13 @@ const fogMat = new THREE.ShaderMaterial({
         }
       }
       if (hlI > 0.0) {
-        float md = min(dist, 68.0), st = md / 12.0;
-        for (int i = 0; i < 12; i++) {
+        float md = min(dist, 68.0), st = md / 6.0;
+        for (int i = 0; i < 6; i++) {
           vec3 p = camPos + rd * (st * (float(i) + jit));
           for (int k = 0; k < 2; k++) {
             vec3 lv = p - hlPos[k]; float l = length(lv);
             float c = dot(lv / max(l, 0.001), hlDir);
-            L += vec3(1.0, 0.94, 0.84) * hlI * smoothstep(0.88, 0.97, c) / (1.0 + l * l * 0.03) * st * 0.0045;
+            L += vec3(1.0, 0.94, 0.84) * hlI * smoothstep(0.88, 0.97, c) / (1.0 + l * l * 0.03) * st * 0.0055;
           }
         }
       }
@@ -3647,7 +3647,7 @@ const compBlurMat = new THREE.ShaderMaterial({
 // Smooth 1/2-res Bloom (4-tap downsample + soft knee + dual-pass separable Gaussian blur)
 const bloomBrightMat = new THREE.ShaderMaterial({
   depthTest: false, depthWrite: false,
-  uniforms: { tColor: { value: null }, thresh: { value: 1.22 }, px: { value: new THREE.Vector2(1 / 1280, 1 / 720) } },
+  uniforms: { tColor: { value: null }, thresh: { value: 1.15 }, px: { value: new THREE.Vector2(1 / 1280, 1 / 720) } },
   vertexShader: FS_VERT,
   fragmentShader: /* glsl */`
     uniform sampler2D tColor; uniform float thresh; uniform vec2 px; varying vec2 vUv;
@@ -3757,7 +3757,7 @@ function makeTargets() {
   rtA = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
   rtB = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false });
   reflRT = new THREE.WebGLRenderTarget(Math.max(2, Math.floor(w * CFG.reflScale)), Math.max(2, Math.floor(h * CFG.reflScale)), { type: THREE.HalfFloatType });
-  bloomW = Math.max(2, Math.floor(w * 0.35)); bloomH = Math.max(2, Math.floor(h * 0.35));
+  bloomW = Math.max(2, Math.floor(w * 0.25)); bloomH = Math.max(2, Math.floor(h * 0.25));
   bloomRT1 = new THREE.WebGLRenderTarget(bloomW, bloomH, { type: THREE.HalfFloatType, depthBuffer: false });
   bloomRT2 = new THREE.WebGLRenderTarget(bloomW, bloomH, { type: THREE.HalfFloatType, depthBuffer: false });
   bloomBrightMat.uniforms.px.value.set(1 / w, 1 / h);
@@ -4809,7 +4809,7 @@ function loopStep() {
       const gx = car.x, gz = car.z;
       for (let i = 0; i < treeChunkMeshes.length; i++) {
         const tm = treeChunkMeshes[i];
-        tm.visible = ((tm.userData.cx - gx) ** 2 + (tm.userData.cz - gz) ** 2) < 462400;
+        tm.visible = ((tm.userData.cx - gx) ** 2 + (tm.userData.cz - gz) ** 2) < 270400;
       }
       for (let i = 0; i < grassInstancedMeshes.length; i++) {
         const gm = grassInstancedMeshes[i];
