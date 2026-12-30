@@ -2322,11 +2322,25 @@ function buildPlayerAero(spec) {
   const archR = spec.wheel === 'offroad' ? 0.51 : (spec.wheel === 'suv' ? 0.47 : 0.43);
   const axleList = spec.axles === 3 ? [1.62, -0.96, -2.06] : [1.38, -1.38];
   const flareX = spec.wheel === 'offroad' ? 0.96 : 0.94;
+  const mirY = isTruck || isBox ? 1.24 : (isSuv ? 1.14 : 0.91);
   for (const s of [-1, 1]) {
     for (const az of axleList) {
-      paintParts.push(xform(new THREE.TorusGeometry(archR, 0.062, 10, 18, Math.PI), flareX * s, archY, az, 0, Math.PI / 2, 0));
+      paintParts.push(xform(new THREE.TorusGeometry(archR, 0.064, 10, 20, Math.PI), flareX * s, archY, az, 0, Math.PI / 2, 0));
     }
-    paintParts.push(xform(new THREE.BoxGeometry(0.20, 0.09, 0.15), 0.99 * s, isTruck || isBox ? 1.24 : (isSuv ? 1.14 : 0.91), hz - 0.36, 0, 0, 0.12 * s));
+    // Sculpted aerodynamic teardrop side mirrors + angled stalks
+    paintParts.push(xform(new THREE.CylinderGeometry(0.024, 0.032, 0.14, 8), 0.90 * s, mirY - 0.04, hz - 0.34, 0, 0, -0.65 * s));
+    paintParts.push(xform(new THREE.SphereGeometry(0.078, 12, 8).scale(1.42, 0.66, 1.05), 1.00 * s, mirY, hz - 0.36, 0, 0.15 * s, 0.08 * s));
+    // Flush door handles + corner splitter/bumper aero winglets
+    chromeParts.push(xform(new THREE.BoxGeometry(0.02, 0.025, 0.18), 0.95 * s, isTruck || isBox ? 1.00 : (isSuv ? 0.94 : 0.72), cz - 0.18));
+    if (!isTruck && !isBox) {
+      carbonParts.push(xform(new THREE.BoxGeometry(0.03, 0.13, 0.24), 0.98 * s, botY + 0.07, 2.08, 0.12, 0.12 * s, 0));
+      carbonParts.push(xform(new THREE.BoxGeometry(0.04, 0.14, 0.36), 0.97 * s, botY + 0.07, -1.66, 0, -0.06 * s, 0));
+    }
+  }
+  if (!isTruck && !isBox) {
+    for (const fx of [-0.56, -0.28, 0.0, 0.28, 0.56]) {
+      carbonParts.push(xform(new THREE.BoxGeometry(0.028, 0.16, 0.26), fx, botY + 0.05, zBack + 0.02));
+    }
   }
 
   // Signature hood bulge, roof scoop, Mustang louvers
@@ -2842,12 +2856,17 @@ function interactTraffic(dt) {
       continue;
     }
     const rel = Math.hypot(car.vx - tfx * t.speed, car.vz - tfz * t.speed);
-    if (!t.nm && speed > 22 && rel > 8 && Math.abs(clx) < 3.4 && Math.abs(clz) < 2.6) {
-      t.nm = true;
-      const pts = Math.round((120 + rel * 5) * combo);
-      score += pts;
-      popup(`NEAR MISS +${pts}`, combo >= 5 ? '#ffd23f' : '#7dd3fc');
-      combo = Math.min(10, combo + 1); comboTimer = 5;
+    if (!t.nm && Math.abs(clx) < 4.2 && Math.abs(clz) < 3.2 && rel > 10) {
+      playPassWhoosh(rel);
+      if (speed > 22 && rel > 8 && Math.abs(clx) < 3.4 && Math.abs(clz) < 2.6) {
+        t.nm = true;
+        const pts = Math.round((120 + rel * 5) * combo);
+        score += pts;
+        popup(`NEAR MISS +${pts}`, combo >= 5 ? '#ffd23f' : '#7dd3fc');
+        combo = Math.min(10, combo + 1); comboTimer = 5;
+      } else {
+        t.nm = true;
+      }
     }
   }
 }
@@ -4007,6 +4026,28 @@ const CAR_SOUNDS = [
   { t1: 'sawtooth', t2: 'square',   mult: 1.0,  g2: 0.40, q: 2.2, fBase: 250, fScale: 0.22, tb: 0.015 }, // BMW X5 M SUV V8
   { t1: 'sawtooth', t2: 'sawtooth', mult: 1.5,  g2: 0.34, q: 2.8, fBase: 290, fScale: 0.25, tb: 0.018 }, // Lamborghini Urus SUV V8
 ];
+let lastWhoosh = 0;
+function playPassWhoosh(relSpeed) {
+  if (!audio || muted || paused || !started) return;
+  const now = performance.now();
+  if (now - lastWhoosh < 240) return;
+  lastWhoosh = now;
+  const ctx = audio.ctx, t = ctx.currentTime;
+  const ns = ctx.createBufferSource();
+  ns.buffer = audio.windBuf;
+  audio.whooshFilter.frequency.cancelScheduledValues(t);
+  audio.whooshFilter.frequency.setValueAtTime(220, t);
+  audio.whooshFilter.frequency.exponentialRampToValueAtTime(Math.min(1600, 680 + relSpeed * 18), t + 0.14);
+  audio.whooshFilter.frequency.exponentialRampToValueAtTime(170, t + 0.38);
+  const peak = clamp(relSpeed / 48, 0.14, 0.44);
+  audio.whooshGain.gain.cancelScheduledValues(t);
+  audio.whooshGain.gain.setValueAtTime(0.001, t);
+  audio.whooshGain.gain.linearRampToValueAtTime(peak, t + 0.13);
+  audio.whooshGain.gain.exponentialRampToValueAtTime(0.001, t + 0.39);
+  ns.connect(audio.whooshFilter);
+  ns.start(t, Math.random() * 1.1, 0.40);
+}
+
 let lastBackfire = 0;
 function playBackfire() {
   if (!audio || muted || paused || !started) return;
@@ -4075,8 +4116,12 @@ function initAudio() {
   const bfFilter = ctx.createBiquadFilter(); bfFilter.type = 'bandpass'; bfFilter.frequency.value = 950; bfFilter.Q.value = 0.9;
   const bfNg = ctx.createGain(); bfNg.gain.value = 0;
   bfFilter.connect(bfNg); bfNg.connect(ctx.destination);
+  // Reusable Doppler wind pass-by filter + gain (zero per-pass allocations)
+  const whooshFilter = ctx.createBiquadFilter(); whooshFilter.type = 'bandpass'; whooshFilter.frequency.value = 450; whooshFilter.Q.value = 1.5;
+  const whooshGain = ctx.createGain(); whooshGain.gain.value = 0;
+  whooshFilter.connect(whooshGain); whooshGain.connect(ctx.destination);
   o1.start(); o2.start(); tb.start(); ns.start(); sr.start();
-  audio = { ctx, o1, o2, g2, f, g, tb, tbg, nf, ng, sr, srg, bfBuf, bfOg, bfFilter, bfNg };
+  audio = { ctx, o1, o2, g2, f, g, tb, tbg, nf, ng, sr, srg, bfBuf, bfOg, bfFilter, bfNg, windBuf: buf, whooshFilter, whooshGain };
   applyCarSound();
 }
 function updateAudio() {
