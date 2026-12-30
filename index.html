@@ -490,6 +490,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('https://unpkg.com/three@0.160.0/examples/jsm/libs/draco/gltf/');
+const gltfLoader = new GLTFLoader();
+gltfLoader.setDRACOLoader(dracoLoader);
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -1505,46 +1512,92 @@ function hasRail(i, s) {
 
 const TREE_GRID_N = 120;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
-function buildTrees() {
-  const jitter = (g, seed = 0, amt = 0.26) => {
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
-      const n = noise2(vx * 2.1 + seed, vz * 2.1 + vy * 1.7) * amt;
-      p.setXYZ(i, vx * (1 + n), vy * (1 + n * 0.75), vz * (1 + n));
-    }
-    g.computeVertexNormals();
-    return g;
-  };
-  // 1. Subdivided Noise-Displaced Broadleaf Tree (root flare, gnarled trunk, 5 branches, 12 subdivided foliage clusters)
-  const oakParts = [
-    colorize(new THREE.CylinderGeometry(0.30, 0.54, 0.8, 7).translate(0, 0.4, 0), 0x3d2918),
-    colorize(new THREE.CylinderGeometry(0.18, 0.34, 3.2, 7).translate(0, 1.8, 0), 0x4b331f),
-    colorize(new THREE.CylinderGeometry(0.09, 0.16, 2.2, 5).rotateZ(0.58).translate(-0.75, 3.4, 0.25), 0x4b331f),
-    colorize(new THREE.CylinderGeometry(0.09, 0.16, 2.1, 5).rotateZ(-0.52).translate(0.72, 3.3, -0.25), 0x4b331f),
-    colorize(new THREE.CylinderGeometry(0.08, 0.14, 1.9, 5).rotateX(0.50).translate(0.12, 3.4, 0.68), 0x4b331f),
-    colorize(new THREE.CylinderGeometry(0.08, 0.13, 1.8, 5).rotateX(-0.48).translate(-0.15, 3.5, -0.62), 0x4b331f),
-    colorize(new THREE.CylinderGeometry(0.07, 0.11, 1.5, 5).rotateZ(0.25).translate(-0.2, 4.3, 0.1), 0x4b331f),
-  ];
-  const canopySpecs = [
-    [0.0,  4.8,  0.0, 1.9, 1.35, 1.8, 0x17421d],
-    [-1.4, 4.1,  0.5, 1.3, 0.95, 1.3, 0x255c27],
-    [1.4,  4.2, -0.5, 1.4, 1.00, 1.3, 0x1f5222],
-    [0.3,  4.3,  1.4, 1.3, 0.95, 1.2, 0x2e6e2e],
-    [-0.4, 4.4, -1.4, 1.3, 1.00, 1.3, 0x1c4a20],
-    [0.7,  5.6,  0.3, 1.2, 0.90, 1.2, 0x3b8234],
-    [-0.8, 5.4, -0.4, 1.2, 0.92, 1.1, 0x32752f],
-    [0.0,  6.1,  0.0, 1.1, 0.85, 1.1, 0x46913a],
-    [-1.8, 3.6, -0.6, 0.95, 0.78, 0.95, 0x2a662a],
-    [1.7,  3.7,  0.7, 0.95, 0.80, 0.95, 0x357a31],
-    [0.9,  4.9, -1.2, 1.0, 0.82, 1.0, 0x2d6e2c],
-    [-0.9, 4.8,  1.2, 1.0, 0.82, 1.0, 0x3d8536],
-  ];
-  for (let ci = 0; ci < canopySpecs.length; ci++) {
-    const [cx, cy, cz, rx, ry, rz, col] = canopySpecs[ci];
-    oakParts.push(colorize(jitter(new THREE.IcosahedronGeometry(1, 2), ci * 3.7).scale(rx, ry, rz).translate(cx, cy, cz), col));
+const grassInstancedMeshes = [];
+const shrubBuckets = [];
+let shrubChunksMeta = null;
+
+function makeLeafClusterTex() {
+  const S = 512;
+  const c = document.createElement('canvas'); c.width = S; c.height = S;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, S, S);
+  // Draw dense overlapping realistic botanical leaves in a natural cluster
+  for (let i = 0; i < 190; i++) {
+    const a = (i / 190) * Math.PI * 2 + (i % 7) * 0.45;
+    const rad = Math.pow((i * 0.6180339) % 1, 0.55) * (S * 0.39);
+    const lx = S * 0.5 + Math.cos(a) * rad;
+    const ly = S * 0.5 + Math.sin(a) * rad;
+    const lw = 16 + (i % 5) * 3.5;
+    const lh = 28 + (i % 4) * 5.0;
+    const rot = a + Math.sin(i * 1.7) * 0.8;
+    const shade = 0.72 + ((i * 17) % 100) / 100 * 0.42;
+    g.save();
+    g.translate(lx, ly);
+    g.rotate(rot);
+    const grd = g.createLinearGradient(0, -lh * 0.5, 0, lh * 0.5);
+    grd.addColorStop(0, `rgb(${Math.round(58 * shade)},${Math.round(128 * shade)},${Math.round(42 * shade)})`);
+    grd.addColorStop(0.55, `rgb(${Math.round(42 * shade)},${Math.round(102 * shade)},${Math.round(32 * shade)})`);
+    grd.addColorStop(1, `rgb(${Math.round(28 * shade)},${Math.round(74 * shade)},${Math.round(22 * shade)})`);
+    g.fillStyle = grd;
+    g.beginPath();
+    g.moveTo(0, -lh * 0.52);
+    g.bezierCurveTo(lw * 0.7, -lh * 0.2, lw * 0.65, lh * 0.28, 0, lh * 0.5);
+    g.bezierCurveTo(-lw * 0.65, lh * 0.28, -lw * 0.7, -lh * 0.2, 0, -lh * 0.52);
+    g.fill();
+    g.strokeStyle = `rgba(95,155,62,0.45)`;
+    g.lineWidth = 1.1;
+    g.beginPath(); g.moveTo(0, -lh * 0.42); g.lineTo(0, lh * 0.42); g.stroke();
+    g.restore();
   }
-  const treeGeo = mergeGeometries(oakParts.map((g) => g.index ? g.toNonIndexed() : g));
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function buildTrees() {
+  // 1. High-Detail Branching Broadleaf Tree (3D trunk + branches + multi-layered botanical leaf-cluster cards)
+  const barkParts = [
+    colorize(new THREE.CylinderGeometry(0.28, 0.52, 0.9, 8).translate(0, 0.45, 0), 0x3b2716),
+    colorize(new THREE.CylinderGeometry(0.17, 0.32, 3.3, 8).translate(0, 1.9, 0), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.08, 0.16, 2.3, 6).rotateZ(0.58).translate(-0.78, 3.4, 0.25), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.08, 0.16, 2.2, 6).rotateZ(-0.52).translate(0.75, 3.3, -0.25), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.07, 0.14, 2.0, 6).rotateX(0.50).translate(0.12, 3.45, 0.70), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.07, 0.13, 1.9, 6).rotateX(-0.48).translate(-0.15, 3.55, -0.65), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.06, 0.11, 1.6, 6).rotateZ(0.22).translate(-0.18, 4.35, 0.08), 0x4b331f),
+  ];
+  const trunkGeo = mergeGeometries(barkParts.map((g) => g.index ? g.toNonIndexed() : g));
+  const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.15 });
+
+  const leafTex = makeLeafClusterTex();
+  const leafCards = [];
+  const clusterPos = [
+    [0.0,  5.0,  0.0, 3.8], [-1.5, 4.2, 0.5, 2.9], [1.5, 4.3, -0.5, 3.0],
+    [0.3,  4.4,  1.5, 2.9], [-0.4, 4.5, -1.5, 2.9], [0.7, 5.8, 0.3, 2.7],
+    [-0.8, 5.6, -0.4, 2.7], [0.0, 6.4, 0.0, 2.5], [-1.9, 3.7, -0.6, 2.4],
+    [1.8,  3.8,  0.7, 2.4], [1.0, 5.0, -1.3, 2.5], [-1.0, 4.9, 1.3, 2.5],
+  ];
+  for (let ci = 0; ci < clusterPos.length; ci++) {
+    const [cx, cy, cz, sz] = clusterPos[ci];
+    for (let k = 0; k < 3; k++) {
+      const card = new THREE.PlaneGeometry(sz, sz, 2, 2);
+      const cp = card.attributes.position;
+      for (let vi = 0; vi < cp.count; vi++) {
+        const px = cp.getX(vi), py = cp.getY(vi);
+        cp.setZ(vi, -(px * px + py * py) * 0.08);
+      }
+      card.computeVertexNormals();
+      card.rotateX((k === 2 ? 1.15 : 0.35) + (ci % 3) * 0.15);
+      card.rotateY((k * Math.PI * 2) / 3 + ci * 0.7);
+      card.translate(cx, cy, cz);
+      leafCards.push(card.toNonIndexed());
+    }
+  }
+  const oakCanopyGeo = mergeGeometries(leafCards);
+  const oakCanopyMat = new THREE.MeshStandardMaterial({
+    map: leafTex, alphaTest: 0.38, side: THREE.DoubleSide,
+    roughness: 0.78, envMapIntensity: 0.22,
+  });
 
   // 2. High-Detail Coastal Palm Tree (7-segment curved trunk + coconuts + 10 arched 2-segment fronds)
   const palmParts = [];
@@ -1554,7 +1607,7 @@ function buildTrees() {
   const topX = 0.72, topY = 7.1;
   for (let c = 0; c < 3; c++) {
     const ca = c * 2.1;
-    palmParts.push(colorize(new THREE.IcosahedronGeometry(0.17, 0).translate(topX + Math.cos(ca) * 0.22, topY - 0.18, Math.sin(ca) * 0.22), 0x3f2a18));
+    palmParts.push(colorize(new THREE.IcosahedronGeometry(0.17, 1).translate(topX + Math.cos(ca) * 0.22, topY - 0.18, Math.sin(ca) * 0.22), 0x3f2a18));
   }
   for (let f = 0; f < 10; f++) {
     const a = (f / 10) * Math.PI * 2 + (f % 2) * 0.18;
@@ -1569,6 +1622,8 @@ function buildTrees() {
   const COUNT = 3400, CHUNKS = 12, CSZ = SIZE / CHUNKS;
   const buckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const pBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+  for (let ci = 0; ci < CHUNKS * CHUNKS; ci++) shrubBuckets.push([]);
+  shrubChunksMeta = { CHUNKS, CSZ };
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   let placed = 0, tries = 0;
   while (placed < COUNT && tries < 40000) {
@@ -1590,23 +1645,38 @@ function buildTrees() {
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
     if (h < WATER + 16 && Math.random() < 0.55) pBuckets[cz * CHUNKS + cx].push(m4.clone());
     else buckets[cz * CHUNKS + cx].push(m4.clone());
+    if (shrubBuckets[cz * CHUNKS + cx].length < 18 && Math.random() < 0.35) {
+      const sm = new THREE.Matrix4();
+      sm.compose(p.set(x + (Math.random() - 0.5) * 3.5, h - 0.1, z + (Math.random() - 0.5) * 3.5), q, sc.set(s * 1.4, s * 1.4, s * 1.4));
+      shrubBuckets[cz * CHUNKS + cx].push(sm);
+    }
     const gx = clamp(Math.floor((x + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
     const gz = clamp(Math.floor((z + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
     TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 0.42 * s });
     placed++;
   }
-  for (const [arr, geo] of [[buckets, treeGeo], [pBuckets, palmGeo]]) {
-    for (const b of arr) {
-      if (!b.length) continue;
-      const im = new THREE.InstancedMesh(geo, treeMat, b.length);
-      for (let k = 0; k < b.length; k++) im.setMatrixAt(k, b[k]);
+  for (const b of buckets) {
+    if (!b.length) continue;
+    const imTrunk = new THREE.InstancedMesh(trunkGeo, trunkMat, b.length);
+    const imLeaves = new THREE.InstancedMesh(oakCanopyGeo, oakCanopyMat, b.length);
+    for (let k = 0; k < b.length; k++) { imTrunk.setMatrixAt(k, b[k]); imLeaves.setMatrixAt(k, b[k]); }
+    for (const im of [imTrunk, imLeaves]) {
       im.computeBoundingSphere();
       im.castShadow = true; im.receiveShadow = true;
       im.matrixAutoUpdate = false; im.updateMatrix();
       treesGroup.add(im);
     }
   }
-  // Subdivided Curved 3D Grass Blades along roadsides & grassy hills (instanced & frustum-culled)
+  for (const b of pBuckets) {
+    if (!b.length) continue;
+    const im = new THREE.InstancedMesh(palmGeo, treeMat, b.length);
+    for (let k = 0; k < b.length; k++) im.setMatrixAt(k, b[k]);
+    im.computeBoundingSphere();
+    im.castShadow = true; im.receiveShadow = true;
+    im.matrixAutoUpdate = false; im.updateMatrix();
+    treesGroup.add(im);
+  }
+  // Subdivided Curved 3D Grass Blades (upgraded live to Poly Haven grass_medium_01_1k.gltf once loaded)
   const bladeParts = [];
   for (let b = 0; b < 5; b++) {
     const ba = (b / 5) * Math.PI * 2 + 0.3, lean = 0.25 + (b % 2) * 0.14;
@@ -1647,7 +1717,61 @@ function buildTrees() {
     for (let k = 0; k < gb.length; k++) gm.setMatrixAt(k, gb[k]);
     gm.computeBoundingSphere(); gm.matrixAutoUpdate = false; gm.updateMatrix();
     treesGroup.add(gm);
+    grassInstancedMeshes.push(gm);
   }
+}
+
+// Stream in Poly Haven CC0 photorealistic 3D Grass (grass_medium_01) & Shrubs (shrub_01)
+function loadRealFoliageAssets() {
+  gltfLoader.load('https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/grass_medium_01/grass_medium_01_1k.gltf', (gltf) => {
+    const parts = [];
+    let grassMat = null;
+    gltf.scene.traverse((ch) => {
+      if (ch.isMesh && ch.geometry && parts.length < 3) {
+        const g = ch.geometry.clone();
+        g.scale(1.65, 1.85, 1.65);
+        parts.push(g.index ? g.toNonIndexed() : g);
+        if (!grassMat && ch.material) {
+          grassMat = ch.material.clone();
+          grassMat.alphaTest = 0.34;
+          grassMat.transparent = false;
+          grassMat.side = THREE.DoubleSide;
+          grassMat.roughness = 0.82;
+          grassMat.envMapIntensity = 0.22;
+        }
+      }
+    });
+    if (parts.length && grassMat) {
+      const mergedGrass = mergeGeometries(parts);
+      mergedGrass.computeBoundingSphere();
+      for (const gm of grassInstancedMeshes) {
+        gm.geometry = mergedGrass;
+        gm.material = grassMat;
+        gm.computeBoundingSphere();
+      }
+    }
+  }, undefined, () => {});
+
+  gltfLoader.load('https://dl.polyhaven.org/file/ph-assets/Models/gltf/1k/shrub_01/shrub_01_1k.gltf', (gltf) => {
+    const meshes = [];
+    gltf.scene.traverse((ch) => {
+      if (ch.isMesh && ch.geometry) {
+        const m = ch.material.clone();
+        m.alphaTest = 0.35; m.transparent = false; m.side = THREE.DoubleSide; m.envMapIntensity = 0.25;
+        meshes.push({ geo: ch.geometry, mat: m });
+      }
+    });
+    for (const sb of shrubBuckets) {
+      if (!sb.length) continue;
+      for (const { geo, mat } of meshes) {
+        const im = new THREE.InstancedMesh(geo, mat, sb.length);
+        for (let k = 0; k < sb.length; k++) im.setMatrixAt(k, sb[k]);
+        im.computeBoundingSphere(); im.castShadow = true; im.receiveShadow = true;
+        im.matrixAutoUpdate = false; im.updateMatrix();
+        treesGroup.add(im);
+      }
+    }
+  }, undefined, () => {});
 }
 
 // =====================================================================================
@@ -2303,8 +2427,60 @@ function enterShowroom() {
   carMesh.quaternion.identity();
 }
 
+let FERRARI_TEMPLATE = null;
+const CAR_UPGRADE_QUEUE = [];
+
+function attachFerrariToCar(g, bodyGroup, paint, isPlayer, spec) {
+  while (bodyGroup.children.length) bodyGroup.remove(bodyGroup.children[0]);
+  const clone = FERRARI_TEMPLATE.clone(true);
+  clone.rotation.y = Math.PI;
+  if (spec && spec.shape === 'truck') clone.scale.set(1.12, 1.24, 1.12);
+  else if (spec && spec.shape === 'suv') clone.scale.set(1.06, 1.18, 1.04);
+  clone.traverse((ch) => {
+    if (!ch.isMesh) return;
+    ch.castShadow = isPlayer;
+    if (ch.material && (ch.material.name === 'body' || ch.name === 'body')) {
+      ch.material = paint;
+    } else if (ch.material && (ch.material.isMeshStandardMaterial || ch.material.isMeshPhysicalMaterial)) {
+      if (isPlayer) {
+        ch.material = ch.material.clone();
+        if (envRT) ch.material.envMap = envRT.texture;
+        ch.material.envMapIntensity = 1.8;
+        envMats.push(ch.material);
+      } else {
+        if (envRT) ch.material.envMap = envRT.texture;
+        ch.material.envMapIntensity = 1.1;
+      }
+    }
+  });
+  const wNames = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'];
+  const wheels = [], pivots = [];
+  for (const wn of wNames) {
+    const w = clone.getObjectByName(wn);
+    if (!w) continue;
+    w.rotation.order = 'YXZ';
+    wheels.push({ rotation: { get x() { return -w.rotation.x; }, set x(v) { w.rotation.x = -v; } } });
+    if (wn === 'wheel_fl' || wn === 'wheel_fr') pivots.push(w);
+  }
+  bodyGroup.add(clone);
+  g.userData.wheels = wheels;
+  g.userData.pivots = pivots;
+}
+
+function loadRealCarModel() {
+  gltfLoader.load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/ferrari.glb', (gltf) => {
+    FERRARI_TEMPLATE = gltf.scene;
+    for (const item of CAR_UPGRADE_QUEUE) {
+      if (item.g.parent) attachFerrariToCar(item.g, item.bodyGroup, item.paint, item.isPlayer, item.spec);
+    }
+    CAR_UPGRADE_QUEUE.length = 0;
+  }, undefined, () => {});
+}
+
 function makeCar(color, isPlayer, spec = null, hasEffects = false) {
   const g = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  g.add(bodyGroup);
   const geos = ((isPlayer || hasEffects) && spec) ? buildPlayerAero(spec) : CAR_GEOS;
   const paint = isPlayer
     ? new THREE.MeshPhysicalMaterial({ color, metalness: 0.72, roughness: 0.14, clearcoat: 1.0, clearcoatRoughness: 0.015, envMapIntensity: 2.8 })
@@ -2312,16 +2488,8 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
   if (envRT) paint.envMap = envRT.texture;
   envMats.push(paint);
 
-  const addM = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = isPlayer; g.add(m); return m; };
-  addM(geos.paint, paint);
-  addM(geos.glass, SHARED_CAR_MATS.glass);
-  addM(geos.carbon, SHARED_CAR_MATS.carbon);
-  addM(geos.chrome, SHARED_CAR_MATS.chrome);
-
   const head = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3de, emissiveIntensity: 1.8 });
   const tail = new THREE.MeshStandardMaterial({ color: 0x330000, emissive: 0xff1414, emissiveIntensity: 2.0 });
-  addM(geos.head, head);
-  addM(geos.tail || CAR_GEOS.tail, tail);
 
   let flames = null, flameLight = null, neonMat = null, neonLight = null;
   const flameZ = (spec && spec.shape === 'truck') ? -2.62 : -2.26;
@@ -2361,27 +2529,41 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
     }
   }
 
-  const wType = isPlayer && customWheel !== 'stock' ? customWheel : ((spec && spec.wheel) || 'sport');
-  const rimMatUse = isPlayer ? playerRimMat : SHARED_CAR_MATS.rim;
-  const tireG = wType === 'offroad' ? CAR_GEOS.offTire : (wType === 'suv' ? CAR_GEOS.suvTire : CAR_GEOS.tire);
-  const rimG = wType === 'offroad' ? CAR_GEOS.offRim : (wType === 'suv' ? CAR_GEOS.suvRim : CAR_GEOS.rim);
-  const wy = wType === 'offroad' ? 0.47 : (wType === 'suv' ? 0.415 : 0.36);
-  const wx = wType === 'offroad' ? 1.00 : 0.92;
-  const axles = (spec && spec.axles === 3) ? [1.62, -0.96, -2.06] : [1.38, -1.38];
-
   const wheels = [], pivots = [];
-  for (const az of axles) for (const sx of [1, -1]) {
-    const x = wx * sx;
-    const pivot = new THREE.Group(); pivot.position.set(x, wy, az);
-    const cal = new THREE.Mesh(CAR_GEOS.caliper, SHARED_CAR_MATS.caliper);
-    if (x < 0) cal.rotation.y = Math.PI;
-    pivot.add(cal);
-    const w = new THREE.Group();
-    const rim = new THREE.Mesh(rimG, rimMatUse);
-    if (x < 0) rim.rotation.y = Math.PI;
-    w.add(new THREE.Mesh(tireG, SHARED_CAR_MATS.tire), rim);
-    pivot.add(w); g.add(pivot);
-    wheels.push(w); if (az > 0) pivots.push(pivot);
+  if (FERRARI_TEMPLATE) {
+    attachFerrariToCar(g, bodyGroup, paint, isPlayer, spec);
+  } else {
+    const addM = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = isPlayer; bodyGroup.add(m); return m; };
+    addM(geos.paint, paint);
+    addM(geos.glass, SHARED_CAR_MATS.glass);
+    addM(geos.carbon, SHARED_CAR_MATS.carbon);
+    addM(geos.chrome, SHARED_CAR_MATS.chrome);
+    addM(geos.head, head);
+    addM(geos.tail || CAR_GEOS.tail, tail);
+
+    const wType = isPlayer && customWheel !== 'stock' ? customWheel : ((spec && spec.wheel) || 'sport');
+    const rimMatUse = isPlayer ? playerRimMat : SHARED_CAR_MATS.rim;
+    const tireG = wType === 'offroad' ? CAR_GEOS.offTire : (wType === 'suv' ? CAR_GEOS.suvTire : CAR_GEOS.tire);
+    const rimG = wType === 'offroad' ? CAR_GEOS.offRim : (wType === 'suv' ? CAR_GEOS.suvRim : CAR_GEOS.rim);
+    const wy = wType === 'offroad' ? 0.47 : (wType === 'suv' ? 0.415 : 0.36);
+    const wx = wType === 'offroad' ? 1.00 : 0.92;
+    const axles = (spec && spec.axles === 3) ? [1.62, -0.96, -2.06] : [1.38, -1.38];
+
+    for (const az of axles) for (const sx of [1, -1]) {
+      const x = wx * sx;
+      const pivot = new THREE.Group(); pivot.position.set(x, wy, az);
+      const cal = new THREE.Mesh(CAR_GEOS.caliper, SHARED_CAR_MATS.caliper);
+      if (x < 0) cal.rotation.y = Math.PI;
+      pivot.add(cal);
+      const w = new THREE.Group();
+      const rim = new THREE.Mesh(rimG, rimMatUse);
+      if (x < 0) rim.rotation.y = Math.PI;
+      w.add(new THREE.Mesh(tireG, SHARED_CAR_MATS.tire), rim);
+      pivot.add(w); bodyGroup.add(pivot);
+      wheels.push(w); if (az > 0) pivots.push(pivot);
+    }
+    g.userData.wheels = wheels; g.userData.pivots = pivots;
+    CAR_UPGRADE_QUEUE.push({ g, bodyGroup, paint, isPlayer, spec });
   }
 
   if (isPlayer || hasEffects) {
@@ -2408,7 +2590,7 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
     }
     g.userData.lights = lights;
   }
-  g.userData.wheels = wheels; g.userData.pivots = pivots; g.userData.paint = paint;
+  g.userData.paint = paint;
   g.userData.head = head; g.userData.tail = tail; g.userData.flames = flames;
   g.userData.flameLight = flameLight; g.userData.neonMat = neonMat; g.userData.neonLight = neonLight;
   return g;
@@ -4670,6 +4852,8 @@ function loopStep() {
     await status('BUILDING GUARDRAILS, LAMPS & FORESTS…', 78);
     buildRoadMesh();
     buildTrees();
+    loadRealFoliageAssets();
+    loadRealCarModel();
     buildWater();
     buildShowroomStage();
     spawnTraffic();
