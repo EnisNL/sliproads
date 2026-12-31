@@ -508,14 +508,14 @@ const CFG = {
   refl: true,
   reflScale: 0.42,    // crisp planar water reflections
   reflSkip: 2,        // updated every 3rd frame
-  shadowSkip: 5,      // shadows updated every 6th frame for max FPS
+  shadowSkip: 0,      // update shadows every frame so shadows never lag behind moving cars!
   blur: true,
   blurAmt: 1.0,
   bloom: true,
   bloomAmt: 0.60,
   fovBase: 62,
   grade: true,
-  shadowSize: 512,    // fast shadows updated every 5th frame
+  shadowSize: 1024,   // crisp grounded shadows for everything
   timeIdx: 0,
 };
 
@@ -778,11 +778,11 @@ const hemi = new THREE.HemisphereLight(0xdfe8f5, 0x7d848f, 0.3);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffd2a0, 3.6);
 sun.castShadow = true;
-sun.shadow.mapSize.set(CFG.shadowSize || 512, CFG.shadowSize || 512);
-Object.assign(sun.shadow.camera, { left: -75, right: 75, top: 75, bottom: -75, near: 1, far: 520 });
+sun.shadow.mapSize.set(CFG.shadowSize || 1024, CFG.shadowSize || 1024);
+Object.assign(sun.shadow.camera, { left: -58, right: 58, top: 58, bottom: -58, near: 1, far: 480 });
 sun.shadow.camera.updateProjectionMatrix();
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.04;
+sun.shadow.bias = -0.0002;
+sun.shadow.normalBias = 0.015;
 scene.add(sun, sun.target);
 
 // =====================================================================================
@@ -1168,6 +1168,7 @@ function buildRoadMesh() {
     railGeo.computeVertexNormals();
     railGeo.computeBoundingSphere();
     const railMesh = new THREE.Mesh(railGeo, railMat);
+    railMesh.castShadow = true;
     railMesh.receiveShadow = true;
     railMesh.matrixAutoUpdate = false; railMesh.updateMatrix();
     scene.add(railMesh);
@@ -1188,7 +1189,8 @@ function buildRoadMesh() {
   if (railPostMats.length) {
     const rpInst = new THREE.InstancedMesh(postPartGeo, railMat, railPostMats.length);
     for (let k = 0; k < railPostMats.length; k++) rpInst.setMatrixAt(k, railPostMats[k]);
-    rpInst.computeBoundingSphere(); rpInst.matrixAutoUpdate = false; rpInst.updateMatrix();
+    rpInst.computeBoundingSphere(); rpInst.castShadow = true; rpInst.receiveShadow = true;
+    rpInst.matrixAutoUpdate = false; rpInst.updateMatrix();
     scene.add(rpInst);
   }
 
@@ -1325,7 +1327,7 @@ function buildRoadMesh() {
     m4.makeTranslation(RX[i] + NX[i] * (roadWidthAt(i) / 2 + 1.15) * s, RY[i] - 0.1, RZ[i] + NZ[i] * (roadWidthAt(i) / 2 + 1.15) * s);
     poles.setMatrixAt(pc++, m4);
   }
-  poles.count = pc; poles.frustumCulled = false;
+  poles.count = pc; poles.frustumCulled = false; poles.castShadow = true;
   poles.matrixAutoUpdate = false; poles.updateMatrix();
   scene.add(poles);
 
@@ -1351,7 +1353,7 @@ function buildRoadMesh() {
     m4.compose(p.set(bx + inX * 2.7, by + 8.6, bz + inZ * 2.7), q, one); heads.setMatrixAt(k, m4);
     lamps.push(new THREE.Vector3(bx + inX * 2.7, by + 8.3, bz + inZ * 2.7));
   }
-  for (const im of [posts, arms, heads]) { im.frustumCulled = false; scene.add(im); }
+  for (const im of [posts, arms, heads]) { im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; scene.add(im); }
 }
 
 // =====================================================================================
@@ -1516,6 +1518,29 @@ function hasRail(i, s) {
 const TREE_GRID_N = 120;
 const TREE_GRID = Array.from({ length: TREE_GRID_N * TREE_GRID_N }, () => []);
 const treeChunkMeshes = [];
+const plantChunkMeshes = [];
+
+const contactShadowTex = (() => {
+  const S = 128;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(S * 0.5, S * 0.5, S * 0.08, S * 0.5, S * 0.5, S * 0.5);
+  gr.addColorStop(0, 'rgba(0,0,0,0.92)');
+  gr.addColorStop(0.55, 'rgba(0,0,0,0.52)');
+  gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+const carContactMat = new THREE.MeshBasicMaterial({
+  map: contactShadowTex, transparent: true, opacity: 0.72, depthWrite: false,
+  polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+});
+const treeContactMat = new THREE.MeshBasicMaterial({
+  map: contactShadowTex, transparent: true, opacity: 0.44, depthWrite: false,
+  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+});
 
 function makeBarkTextures() {
   const S = 256;
@@ -1668,31 +1693,38 @@ function makeLeafClusterTex(palette = 'green') {
   const g = c.getContext('2d');
   g.clearRect(0, 0, S, S);
   const isAut = palette === 'autumn';
+  const isSak = palette === 'sakura';
   // Subtle inner woody twigs for depth
-  g.strokeStyle = 'rgba(58,38,22,0.85)'; g.lineWidth = 4;
+  g.strokeStyle = isSak ? 'rgba(54,30,36,0.88)' : 'rgba(58,38,22,0.85)'; g.lineWidth = 4;
   for (let t = 0; t < 6; t++) {
     const a = (t / 6) * Math.PI * 2 + 0.4;
     g.beginPath(); g.moveTo(S * 0.5, S * 0.5);
     g.lineTo(S * 0.5 + Math.cos(a) * S * 0.24, S * 0.5 + Math.sin(a) * S * 0.24);
     g.stroke();
   }
-  // Dense overlapping botanical leaves with AO darkening near cluster center & sunlit outer leaves
-  for (let i = 0; i < 260; i++) {
-    const a = (i / 260) * Math.PI * 2 + (i % 7) * 0.45;
+  // Dense overlapping botanical leaves / sakura cherry blossoms with AO center & sunlit tips
+  const count = isSak ? 310 : 260;
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2 + (i % 7) * 0.45;
     const radFrac = Math.pow((i * 0.6180339) % 1, 0.52);
     const rad = radFrac * (S * 0.42);
     const lx = S * 0.5 + Math.cos(a) * rad;
     const ly = S * 0.5 + Math.sin(a) * rad;
-    const lw = 16 + (i % 5) * 3.6;
-    const lh = 28 + (i % 4) * 5.0;
+    const lw = isSak ? (14 + (i % 5) * 3.0) : (16 + (i % 5) * 3.6);
+    const lh = isSak ? (20 + (i % 4) * 3.8) : (28 + (i % 4) * 5.0);
     const rot = a + Math.sin(i * 1.7) * 0.8;
-    const ao = 0.62 + radFrac * 0.42;
-    const shade = ao * (0.78 + ((i * 17) % 100) / 100 * 0.36);
+    const ao = 0.66 + radFrac * 0.38;
+    const shade = ao * (0.82 + ((i * 17) % 100) / 100 * 0.26);
     g.save();
     g.translate(lx, ly);
     g.rotate(rot);
     const grd = g.createLinearGradient(0, -lh * 0.5, 0, lh * 0.5);
-    if (isAut) {
+    if (isSak) {
+      const blush = (i % 3 === 0);
+      grd.addColorStop(0, blush ? `rgb(${Math.min(255, Math.round(255 * shade))},${Math.min(255, Math.round(224 * shade))},${Math.min(255, Math.round(238 * shade))})` : `rgb(${Math.min(255, Math.round(248 * shade))},${Math.min(255, Math.round(176 * shade))},${Math.min(255, Math.round(208 * shade))})`);
+      grd.addColorStop(0.6, `rgb(${Math.min(255, Math.round(236 * shade))},${Math.min(255, Math.round(142 * shade))},${Math.min(255, Math.round(182 * shade))})`);
+      grd.addColorStop(1, `rgb(${Math.round(196 * shade)},${Math.round(92 * shade)},${Math.round(138 * shade)})`);
+    } else if (isAut) {
       const warm = (i % 3 === 0);
       grd.addColorStop(0, warm ? `rgb(${Math.round(196 * shade)},${Math.round(126 * shade)},${Math.round(32 * shade)})` : `rgb(${Math.round(145 * shade)},${Math.round(128 * shade)},${Math.round(36 * shade)})`);
       grd.addColorStop(0.55, warm ? `rgb(${Math.round(156 * shade)},${Math.round(86 * shade)},${Math.round(24 * shade)})` : `rgb(${Math.round(108 * shade)},${Math.round(98 * shade)},${Math.round(28 * shade)})`);
@@ -1708,7 +1740,7 @@ function makeLeafClusterTex(palette = 'green') {
     g.bezierCurveTo(lw * 0.7, -lh * 0.2, lw * 0.65, lh * 0.28, 0, lh * 0.5);
     g.bezierCurveTo(-lw * 0.65, lh * 0.28, -lw * 0.7, -lh * 0.2, 0, -lh * 0.52);
     g.fill();
-    g.strokeStyle = isAut ? `rgba(210,165,68,0.42)` : `rgba(105,165,68,0.48)`;
+    g.strokeStyle = isSak ? `rgba(255,236,245,0.5)` : (isAut ? `rgba(210,165,68,0.42)` : `rgba(105,165,68,0.48)`);
     g.lineWidth = 1.1;
     g.beginPath(); g.moveTo(0, -lh * 0.42); g.lineTo(0, lh * 0.42); g.stroke();
     g.restore();
@@ -1851,13 +1883,29 @@ function buildTrees() {
     roughness: 0.90, metalness: 0.0, envMapIntensity: 0.0,
   });
 
+  // 6. Japanese Sakura (Pink Cherry Blossom) Tree — dark sculptural trunk + soft pink blossom canopy
+  const sakuraTrunkGeo = mergeGeometries([
+    colorize(new THREE.CylinderGeometry(0.24, 0.44, 0.85, 8).translate(0, 0.42, 0), 0x311e24),
+    colorize(new THREE.CylinderGeometry(0.15, 0.28, 3.0, 8).rotateZ(0.08).translate(0.1, 1.8, 0), 0x3d252c),
+    colorize(new THREE.CylinderGeometry(0.07, 0.14, 2.5, 6).rotateZ(0.72).translate(-0.95, 3.4, 0.28), 0x3d252c),
+    colorize(new THREE.CylinderGeometry(0.07, 0.14, 2.4, 6).rotateZ(-0.68).translate(0.92, 3.35, -0.25), 0x3d252c),
+    colorize(new THREE.CylinderGeometry(0.06, 0.12, 2.1, 6).rotateX(0.62).translate(0.15, 3.5, 0.82), 0x3d252c),
+    colorize(new THREE.CylinderGeometry(0.06, 0.12, 2.1, 6).rotateX(-0.60).translate(-0.14, 3.55, -0.78), 0x3d252c),
+  ].map((g) => g.index ? g.toNonIndexed() : g));
+  const sakuraCanopyMat = new THREE.MeshStandardMaterial({
+    map: makeLeafClusterTex('sakura'), alphaTest: 0.34, side: THREE.DoubleSide,
+    roughness: 0.88, metalness: 0.0, envMapIntensity: 0.0,
+  });
+
   // Dense multi-species forest curtain lining both sides of the road (strictly off the road!)
   const COUNT = 4600, CHUNKS = 12, CSZ = SIZE / CHUNKS;
   const oakBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const spruceBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const birchBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const pineBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+  const sakuraBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const palmBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+  const treeAoBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   let placed = 0, tries = 0;
   while (placed < COUNT && tries < 95000) {
@@ -1882,17 +1930,25 @@ function buildTrees() {
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
     const ci = cz * CHUNKS + cx;
     const r = Math.random();
-    if (h < WATER + 18 && r < 0.48) palmBuckets[ci].push(m4.clone());
-    else if (r < 0.38) spruceBuckets[ci].push(m4.clone());
-    else if (r < 0.64) oakBuckets[ci].push(m4.clone());
-    else if (r < 0.84) pineBuckets[ci].push(m4.clone());
+    if (h < WATER + 18 && r < 0.42) palmBuckets[ci].push(m4.clone());
+    else if (r < 0.28) spruceBuckets[ci].push(m4.clone());
+    else if (r < 0.50) sakuraBuckets[ci].push(m4.clone());
+    else if (r < 0.72) oakBuckets[ci].push(m4.clone());
+    else if (r < 0.88) pineBuckets[ci].push(m4.clone());
     else birchBuckets[ci].push(m4.clone());
+    // Ground contact AO disc right underneath every tree trunk
+    const aoM = new THREE.Matrix4();
+    aoM.compose(p.set(x, h + 0.08, z), q, sc.set(s * 1.15, 1, s * 1.15));
+    treeAoBuckets[ci].push(aoM);
     const gx = clamp(Math.floor((x + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
     const gz = clamp(Math.floor((z + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
     TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 0.45 * s });
     placed++;
   }
   const addSpecies = (buckets, tGeo, tMat, cGeo, cMat) => {
+    const depthMat = new THREE.MeshDepthMaterial({
+      depthPacking: THREE.RGBADepthPacking, map: cMat.map, alphaTest: cMat.alphaTest,
+    });
     for (let bi = 0; bi < buckets.length; bi++) {
       const b = buckets[bi];
       if (!b.length) continue;
@@ -1900,7 +1956,8 @@ function buildTrees() {
       const imCanopy = new THREE.InstancedMesh(cGeo, cMat, b.length);
       for (let k = 0; k < b.length; k++) { imTrunk.setMatrixAt(k, b[k]); imCanopy.setMatrixAt(k, b[k]); }
       imTrunk.castShadow = true; imTrunk.receiveShadow = true;
-      imCanopy.castShadow = false; imCanopy.receiveShadow = true;
+      imCanopy.castShadow = true; imCanopy.receiveShadow = true;
+      imCanopy.customDepthMaterial = depthMat;
       const cx = (bi % CHUNKS + 0.5) * CSZ - HALF, cz = (Math.floor(bi / CHUNKS) + 0.5) * CSZ - HALF;
       for (const im of [imTrunk, imCanopy]) {
         im.computeBoundingSphere();
@@ -1912,10 +1969,101 @@ function buildTrees() {
     }
   };
   addSpecies(spruceBuckets, spruceTrunkGeo, trunkMat, spruceCanopyGeo, spruceCanopyMat);
+  addSpecies(sakuraBuckets, sakuraTrunkGeo, trunkMat, oakCanopyGeo, sakuraCanopyMat);
   addSpecies(oakBuckets, trunkGeo, trunkMat, oakCanopyGeo, oakCanopyMat);
   addSpecies(pineBuckets, pineTrunkGeo, trunkMat, pineCanopyGeo, pineCanopyMat);
   addSpecies(birchBuckets, birchTrunkGeo, birchTrunkMat, oakCanopyGeo, autumnCanopyMat);
   addSpecies(palmBuckets, palmTrunkGeo, trunkMat, palmFrondGeo, palmFrondMat);
+
+  // Ground contact shadow discs directly beneath every tree
+  const treeAoGeo = new THREE.PlaneGeometry(4.4, 4.4).rotateX(-Math.PI / 2);
+  for (let bi = 0; bi < treeAoBuckets.length; bi++) {
+    const ab = treeAoBuckets[bi];
+    if (!ab.length) continue;
+    const im = new THREE.InstancedMesh(treeAoGeo, treeContactMat, ab.length);
+    for (let k = 0; k < ab.length; k++) im.setMatrixAt(k, ab[k]);
+    im.computeBoundingSphere(); im.matrixAutoUpdate = false; im.updateMatrix();
+    im.userData.cx = (bi % CHUNKS + 0.5) * CSZ - HALF;
+    im.userData.cz = (Math.floor(bi / CHUNKS) + 0.5) * CSZ - HALF;
+    treesGroup.add(im); treeChunkMeshes.push(im);
+  }
+
+  // Lush Grass & Leafy Forest Bushes/Ferns alongside the trees (upward normals + MeshLambertMaterial = vibrant green, zero glow/black lines)
+  const bushParts = [];
+  for (let l = 0; l < 6; l++) {
+    const a = (l / 6) * Math.PI * 2 + 0.3;
+    const g = new THREE.IcosahedronGeometry(0.62 + (l % 2) * 0.22, 1).scale(1.15, 0.72, 1.15)
+      .translate(Math.cos(a) * 0.45, 0.32 + (l % 2) * 0.16, Math.sin(a) * 0.45);
+    bushParts.push(colorize(g.toNonIndexed(), l % 3 === 0 ? 0x2f7d24 : (l % 3 === 1 ? 0x459a2e : 0x5cb23b)));
+  }
+  const bushGeo = mergeGeometries(bushParts);
+  const bushMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+
+  const grassParts = [];
+  const cBase = new THREE.Color(0x328a26), cMid = new THREE.Color(0x52b034), cTip = new THREE.Color(0x78cf48), cTmp = new THREE.Color();
+  for (let b = 0; b < 7; b++) {
+    const ba = (b / 7) * Math.PI * 2 + (b % 3) * 0.3;
+    const bh = 0.48 + (b % 3) * 0.12, lean = 0.18 + (b % 3) * 0.08;
+    const bg = new THREE.PlaneGeometry(0.22, bh, 1, 2);
+    const bp = bg.attributes.position;
+    const cols = new Float32Array(bp.count * 3);
+    for (let vi = 0; vi < bp.count; vi++) {
+      const y = bp.getY(vi) + bh * 0.5, t = y / bh;
+      bp.setX(vi, bp.getX(vi) * (1 - t * 0.85));
+      bp.setY(vi, y); bp.setZ(vi, t * t * lean);
+      if (t < 0.5) cTmp.lerpColors(cBase, cMid, t * 2);
+      else cTmp.lerpColors(cMid, cTip, (t - 0.5) * 2);
+      cols[vi * 3] = cTmp.r; cols[vi * 3 + 1] = cTmp.g; cols[vi * 3 + 2] = cTmp.b;
+    }
+    bg.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    bg.rotateY(ba).translate(Math.cos(ba) * 0.22, 0, Math.sin(ba) * 0.22);
+    const ni = bg.toNonIndexed();
+    const nin = ni.attributes.normal;
+    for (let vi = 0; vi < nin.count; vi++) nin.setXYZ(vi, 0, 1, 0);
+    grassParts.push(ni);
+  }
+  const grassGeo = mergeGeometries(grassParts);
+  const grassMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+
+  const bushBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+  const grassBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+  for (let k = 0; k < 2400; k++) {
+    const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
+    const off = ROAD_W / 2 + 2.4 + Math.pow(Math.random(), 1.5) * 26;
+    const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * 8;
+    const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * 8;
+    const nr = nearestAnyRoad(x, z, 1);
+    if (!nr || nr.d < nr.w / 2 + 2.2) continue;
+    if (!nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF + 4 && nr.d < nr.w / 2 + 12) continue;
+    const h = sampleTerrain(x, z);
+    if (h < WATER + 2.4) continue;
+    const s = 0.75 + Math.random() * 0.95;
+    q.setFromAxisAngle(up, Math.random() * Math.PI * 2);
+    m4.compose(p.set(x, h - 0.06, z), q, sc.set(s, s, s));
+    const cx = clamp(Math.floor((x + HALF) / CSZ), 0, CHUNKS - 1);
+    const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
+    if (k < 950) bushBuckets[cz * CHUNKS + cx].push(m4.clone());
+    else grassBuckets[cz * CHUNKS + cx].push(m4.clone());
+  }
+  for (let bi = 0; bi < CHUNKS * CHUNKS; bi++) {
+    const cx = (bi % CHUNKS + 0.5) * CSZ - HALF, cz = (Math.floor(bi / CHUNKS) + 0.5) * CSZ - HALF;
+    if (bushBuckets[bi].length) {
+      const im = new THREE.InstancedMesh(bushGeo, bushMat, bushBuckets[bi].length);
+      for (let k = 0; k < bushBuckets[bi].length; k++) im.setMatrixAt(k, bushBuckets[bi][k]);
+      im.computeBoundingSphere(); im.castShadow = true; im.receiveShadow = true;
+      im.matrixAutoUpdate = false; im.updateMatrix();
+      im.userData.cx = cx; im.userData.cz = cz;
+      treesGroup.add(im); plantChunkMeshes.push(im);
+    }
+    if (grassBuckets[bi].length) {
+      const im = new THREE.InstancedMesh(grassGeo, grassMat, grassBuckets[bi].length);
+      for (let k = 0; k < grassBuckets[bi].length; k++) im.setMatrixAt(k, grassBuckets[bi][k]);
+      im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true;
+      im.matrixAutoUpdate = false; im.updateMatrix();
+      im.userData.cx = cx; im.userData.cz = cz;
+      treesGroup.add(im); plantChunkMeshes.push(im);
+    }
+  }
 }
 
 // =====================================================================================
@@ -2617,7 +2765,11 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
   if (envRT) paint.envMap = envRT.texture;
   envMats.push(paint);
 
-  const addM = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = isPlayer; g.add(m); return m; };
+  const addM = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+  // Grounded undercarriage contact AO shadow right beneath tires & chassis (zero gap!)
+  const cSh = new THREE.Mesh(new THREE.PlaneGeometry(2.55, (spec && spec.shape === 'truck') ? 5.8 : 5.15).rotateX(-Math.PI / 2), carContactMat);
+  cSh.position.set(0, 0.045, (spec && spec.shape === 'truck') ? -0.15 : 0);
+  g.add(cSh);
   addM(geos.paint, paint);
   addM(geos.glass, SHARED_CAR_MATS.glass);
   addM(geos.carbon, SHARED_CAR_MATS.carbon);
@@ -2681,9 +2833,10 @@ function makeCar(color, isPlayer, spec = null, hasEffects = false) {
     if (x < 0) cal.rotation.y = Math.PI;
     pivot.add(cal);
     const w = new THREE.Group();
-    const rim = new THREE.Mesh(rimG, rimMatUse);
+    const tireM = new THREE.Mesh(tireG, SHARED_CAR_MATS.tire); tireM.castShadow = true;
+    const rim = new THREE.Mesh(rimG, rimMatUse); rim.castShadow = true;
     if (x < 0) rim.rotation.y = Math.PI;
-    w.add(new THREE.Mesh(tireG, SHARED_CAR_MATS.tire), rim);
+    w.add(tireM, rim);
     pivot.add(w); g.add(pivot);
     wheels.push(w); if (az > 0) pivots.push(pivot);
   }
@@ -4062,7 +4215,7 @@ function renderFrame(dt, time) {
 // 4 ATMOSPHERIC TIME-OF-DAY PRESETS
 // =====================================================================================
 const TIMES = [
-  { name: 'GOLDEN HOUR', sunDir: new THREE.Vector3(0.75, 0.13, 0.42).normalize(), sunCol: [1.0, 0.74, 0.46], sunI: 4.1, skySunI: 27, hemi: 0.30, amb: [0.42, 0.40, 0.52], fogD: 0.00048, exp: 1.12, night: 0, lamps: 0.25, hl: 0.2, tint: [1.03, 0.99, 0.94] },
+  { name: 'GOLDEN HOUR', sunDir: new THREE.Vector3(0.66, 0.36, 0.42).normalize(), sunCol: [1.0, 0.76, 0.48], sunI: 4.1, skySunI: 27, hemi: 0.30, amb: [0.42, 0.40, 0.52], fogD: 0.00048, exp: 1.12, night: 0, lamps: 0.25, hl: 0.2, tint: [1.03, 0.99, 0.94] },
   { name: 'ALPINE NOON', sunDir: new THREE.Vector3(0.50, 0.58, 0.40).normalize(), sunCol: [1.0, 0.94, 0.86], sunI: 3.6, skySunI: 24, hemi: 0.38, amb: [0.45, 0.56, 0.74], fogD: 0.00036, exp: 1.04, night: 0, lamps: 0, hl: 0, tint: [0.98, 1.0, 1.03] },
   { name: 'BLUE HOUR',   sunDir: new THREE.Vector3(0.82, 0.02, 0.45).normalize(), sunCol: [0.85, 0.55, 0.62], sunI: 1.1, skySunI: 16, hemi: 0.14, amb: [0.10, 0.14, 0.28], fogD: 0.00070, exp: 1.36, night: 0.55, lamps: 8, hl: 0.85, tint: [0.93, 0.96, 1.12] },
   { name: 'MIDNIGHT',    sunDir: new THREE.Vector3(-0.35, 0.52, -0.55).normalize(), sunCol: [0.55, 0.68, 1.0], sunI: 0.26, skySunI: 11, hemi: 0.05, amb: [0.015, 0.022, 0.045], fogD: 0.00090, exp: 1.60, night: 1.0, lamps: 11, hl: 1.1, tint: [0.90, 0.96, 1.14] },
@@ -5169,6 +5322,10 @@ function loopStep() {
       for (let i = 0; i < treeChunkMeshes.length; i++) {
         const tm = treeChunkMeshes[i];
         tm.visible = ((tm.userData.cx - gx) ** 2 + (tm.userData.cz - gz) ** 2) < 211600;
+      }
+      for (let i = 0; i < plantChunkMeshes.length; i++) {
+        const pm = plantChunkMeshes[i];
+        pm.visible = ((pm.userData.cx - gx) ** 2 + (pm.userData.cz - gz) ** 2) < 48400;
       }
     }
   }
