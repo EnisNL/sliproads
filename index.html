@@ -1834,30 +1834,45 @@ function makeBuildingTextures() {
   const c = cv.getContext('2d');
   const ev = document.createElement('canvas'); ev.width = ev.height = S;
   const e = ev.getContext('2d');
-  // Warm plaster/stucco + horizontal timber siding
-  c.fillStyle = '#d6cfc2'; c.fillRect(0, 0, S, S);
+  const hv = document.createElement('canvas'); hv.width = hv.height = S;
+  const h = hv.getContext('2d');
+  // Warm cream plaster/stucco + subtle horizontal clapboard siding
+  c.fillStyle = '#ddd5c7'; c.fillRect(0, 0, S, S);
   e.fillStyle = '#000000'; e.fillRect(0, 0, S, S);
+  h.fillStyle = 'rgb(140,140,140)'; h.fillRect(0, 0, S, S);
   for (let y = 0; y < S; y += 16) {
-    c.fillStyle = y % 32 === 0 ? 'rgba(110,88,66,0.22)' : 'rgba(255,255,255,0.08)';
+    c.fillStyle = y % 32 === 0 ? 'rgba(105,82,58,0.22)' : 'rgba(255,255,255,0.10)';
     c.fillRect(0, y, S, 2);
+    h.fillStyle = 'rgb(110,110,110)'; h.fillRect(0, y, S, 2);
   }
   // Timber corner beams & mid-floor fascia
-  c.fillStyle = '#4e3622';
+  c.fillStyle = '#4a321e';
   c.fillRect(0, 0, 14, S); c.fillRect(S - 14, 0, 14, S);
   c.fillRect(0, 120, S, 12);
-  // Multi-pane glowing windows (2 rows x 3 columns)
+  h.fillStyle = 'rgb(185,185,185)';
+  h.fillRect(0, 0, 14, S); h.fillRect(S - 14, 0, 14, S);
+  h.fillRect(0, 120, S, 12);
+  // Multi-pane windows with shutters, sills, and warm interior glow
   for (let row = 0; row < 2; row++) {
-    const wy = row === 0 ? 28 : 154;
+    const wy = row === 0 ? 26 : 152;
     for (let col = 0; col < 3; col++) {
-      const wx = 32 + col * 68;
-      // Window frame & shutters
+      const wx = 30 + col * 68;
+      // Painted shutters
+      c.fillStyle = '#2d4438';
+      c.fillRect(wx - 11, wy, 7, 50);
+      c.fillRect(wx + 44, wy, 7, 50);
+      // Window frame & stone sill
       c.fillStyle = '#362619'; c.fillRect(wx - 4, wy - 4, 48, 56);
-      c.fillStyle = '#182430'; c.fillRect(wx, wy, 40, 48);
-      // Window mullions
+      c.fillStyle = '#8b8378'; c.fillRect(wx - 6, wy + 50, 52, 5);
+      c.fillStyle = '#14202b'; c.fillRect(wx, wy, 40, 48);
+      // Mullions
       c.fillStyle = '#4a3525';
       c.fillRect(wx + 18, wy, 4, 48);
       c.fillRect(wx, wy + 22, 40, 4);
-      // Warm interior glow for night emissiveMap (some lit, some dim)
+      // Recessed window normal depth
+      h.fillStyle = 'rgb(70,70,70)'; h.fillRect(wx, wy, 40, 48);
+      h.fillStyle = 'rgb(195,195,195)'; h.fillRect(wx - 4, wy - 4, 48, 4);
+      // Warm interior glow for night emissiveMap
       const lit = ((row * 3 + col) % 4) !== 2;
       e.fillStyle = lit ? '#ffbe6b' : '#2a2218';
       e.fillRect(wx + 2, wy + 2, 15, 19);
@@ -1866,82 +1881,127 @@ function makeBuildingTextures() {
       e.fillRect(wx + 23, wy + 27, 15, 19);
     }
   }
-  const mk = (canvas) => {
+  const nv = document.createElement('canvas'); nv.width = nv.height = S;
+  const nCtx = nv.getContext('2d');
+  const hImg = h.getImageData(0, 0, S, S).data;
+  const nImg = nCtx.createImageData(S, S), nd = nImg.data;
+  for (let y = 0; y < S; y++) {
+    const ym = (y - 1 + S) % S, yp = (y + 1) % S;
+    for (let x = 0; x < S; x++) {
+      const xm = (x - 1 + S) % S, xp = (x + 1) % S;
+      const dx = (hImg[(y * S + xp) * 4] - hImg[(y * S + xm) * 4]) * 0.55;
+      const dy = (hImg[(yp * S + x) * 4] - hImg[(ym * S + x) * 4]) * 0.55;
+      const l = Math.hypot(dx, dy, 48);
+      const o = (y * S + x) * 4;
+      nd[o] = clamp(Math.round((dx / l * 0.5 + 0.5) * 255), 0, 255);
+      nd[o + 1] = clamp(Math.round((dy / l * 0.5 + 0.5) * 255), 0, 255);
+      nd[o + 2] = clamp(Math.round((48 / l * 0.5 + 0.5) * 255), 0, 255);
+      nd[o + 3] = 255;
+    }
+  }
+  nCtx.putImageData(nImg, 0, 0);
+  const mk = (canvas, srgb) => {
     const t = new THREE.CanvasTexture(canvas);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.colorSpace = THREE.SRGBColorSpace;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
     return t;
   };
-  return { map: mk(cv), emissive: mk(ev) };
+  return { map: mk(cv, true), emissive: mk(ev, true), normal: mk(nv, false) };
 }
 
 function buildBuildings() {
   const bTex = makeBuildingTextures();
   bldgWallMat = new THREE.MeshStandardMaterial({
-    map: bTex.map, emissiveMap: bTex.emissive, emissive: new THREE.Color(0xffb454),
-    emissiveIntensity: 0.15, roughness: 0.85, metalness: 0.04, envMapIntensity: 0.25,
+    map: bTex.map, normalMap: bTex.normal, normalScale: new THREE.Vector2(0.85, 0.85),
+    emissiveMap: bTex.emissive, emissive: new THREE.Color(0xffb454),
+    emissiveIntensity: 0.15, roughness: 0.84, metalness: 0.04, envMapIntensity: 0.25,
   });
   const trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.12, envMapIntensity: 0.4 });
   const bGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0e1a26, roughness: 0.06, metalness: 0.25, clearcoat: 1.0, envMapIntensity: 2.2,
+    color: 0x0e1a26, roughness: 0.05, metalness: 0.28, clearcoat: 1.0, envMapIntensity: 2.4,
   });
   envMats.push(bGlassMat);
 
-  // Archetype 1: Detailed Alpine Chalet (stone plinth, timber-window walls, pitched overhang roof, chimney, porch & pillars)
-  const chaletWalls = new THREE.BoxGeometry(9.2, 6.2, 7.6).translate(0, 3.6, 0);
+  // Archetype 1: Grand Alpine Chalet (stone plinth, timber-window walls, upper balcony + railing, dormer, chimney, pillared porch)
+  const chaletWalls = mergeGeometries([
+    new THREE.BoxGeometry(9.6, 6.4, 7.8).translate(0, 3.7, 0),
+    new THREE.BoxGeometry(2.4, 1.5, 2.0).translate(-2.0, 7.8, 1.6), // roof dormer
+  ].map((g) => g.index ? g.toNonIndexed() : g));
   const chaletTrim = mergeGeometries([
-    colorize(new THREE.BoxGeometry(9.8, 1.0, 8.2).translate(0, 0.5, 0), 0x52565e), // stone foundation
-    colorize(new THREE.CylinderGeometry(5.6, 5.6, 10.4, 3, 1).rotateZ(Math.PI / 2).rotateX(Math.PI / 6).scale(1.0, 0.58, 1.05).translate(0, 8.2, 0), 0x6e2a22), // pitched gable roof
-    colorize(new THREE.BoxGeometry(1.1, 3.2, 1.1).translate(2.6, 9.4, -1.6), 0x4b4e54), // chimney
-    colorize(new THREE.BoxGeometry(5.4, 0.32, 2.4).rotateX(0.18).translate(0, 3.1, 4.7), 0x5c3a21), // porch roof
-    colorize(new THREE.BoxGeometry(0.32, 3.0, 0.32).translate(-2.2, 1.5, 5.5), 0x4a2e19), // porch pillar L
-    colorize(new THREE.BoxGeometry(0.32, 3.0, 0.32).translate(2.2, 1.5, 5.5), 0x4a2e19),  // porch pillar R
-    colorize(new THREE.BoxGeometry(1.5, 2.4, 0.16).translate(0, 1.7, 3.82), 0x3b2313),    // front door
+    colorize(new THREE.BoxGeometry(10.2, 1.0, 8.4).translate(0, 0.5, 0), 0x52565e), // stone foundation
+    colorize(new THREE.CylinderGeometry(5.8, 5.8, 10.8, 3, 1).rotateZ(Math.PI / 2).rotateX(Math.PI / 6).scale(1.0, 0.60, 1.06).translate(0, 8.5, 0), 0x6e2a22), // pitched gable roof
+    colorize(new THREE.CylinderGeometry(1.5, 1.5, 2.8, 3, 1).rotateY(Math.PI / 2).rotateZ(Math.PI / 6).scale(1.0, 0.65, 1.0).translate(-2.0, 8.9, 1.6), 0x6e2a22), // dormer roof
+    colorize(new THREE.BoxGeometry(1.1, 3.4, 1.1).translate(2.7, 9.6, -1.6), 0x4b4e54), // chimney
+    colorize(new THREE.BoxGeometry(9.6, 0.24, 1.4).translate(0, 3.55, 4.5), 0x5c3a21),    // upper balcony deck
+    colorize(new THREE.BoxGeometry(9.6, 0.14, 0.12).translate(0, 4.45, 5.15), 0x4a2e19), // balcony rail
+    colorize(new THREE.BoxGeometry(5.4, 0.30, 2.4).rotateX(0.18).translate(0, 3.05, 4.8), 0x5c3a21), // porch roof
+    colorize(new THREE.BoxGeometry(0.32, 3.0, 0.32).translate(-2.2, 1.5, 5.6), 0x4a2e19), // porch pillar L
+    colorize(new THREE.BoxGeometry(0.32, 3.0, 0.32).translate(2.2, 1.5, 5.6), 0x4a2e19),  // porch pillar R
+    colorize(new THREE.BoxGeometry(1.5, 2.4, 0.16).translate(0, 1.7, 3.92), 0x3b2313),    // front door
   ].map((g) => g.index ? g.toNonIndexed() : g));
 
-  // Archetype 2: Modern Glass & Concrete Villa (stepped podium, cantilevered upper floor, glass curtain wall, rooftop pergola)
+  // Archetype 2: Modern Glass & Concrete Villa (stepped podium, courtyard water deck, cantilevered floor, glass curtain wall, pergola)
   const villaWalls = mergeGeometries([
-    new THREE.BoxGeometry(10.5, 3.4, 7.8).translate(0, 2.1, 0),
-    new THREE.BoxGeometry(8.2, 3.2, 6.4).translate(1.4, 5.4, -0.4),
+    new THREE.BoxGeometry(10.8, 3.5, 8.0).translate(0, 2.15, 0),
+    new THREE.BoxGeometry(8.4, 3.3, 6.6).translate(1.4, 5.5, -0.4),
   ].map((g) => g.index ? g.toNonIndexed() : g));
   const villaGlass = mergeGeometries([
-    new THREE.BoxGeometry(6.8, 2.5, 0.2).translate(-1.2, 2.2, 3.92),
-    new THREE.BoxGeometry(6.4, 2.4, 0.2).translate(1.4, 5.4, 2.82),
+    new THREE.BoxGeometry(7.0, 2.6, 0.2).translate(-1.2, 2.2, 4.02),
+    new THREE.BoxGeometry(6.6, 2.5, 0.2).translate(1.4, 5.5, 2.92),
+    new THREE.BoxGeometry(5.2, 0.1, 2.6).translate(-1.5, 0.85, 5.8), // courtyard reflective pool
   ].map((g) => g.index ? g.toNonIndexed() : g));
   const villaTrim = mergeGeometries([
-    colorize(new THREE.BoxGeometry(11.6, 0.8, 9.2).translate(0, 0.4, 0), 0x484d56),     // concrete terrace base
-    colorize(new THREE.BoxGeometry(11.0, 0.35, 8.2).translate(0, 3.85, 0), 0xd8dce3),   // mid concrete slab
-    colorize(new THREE.BoxGeometry(8.8, 0.35, 7.0).translate(1.4, 7.1, -0.4), 0xd8dce3),// roof slab
-    colorize(new THREE.BoxGeometry(0.28, 1.4, 4.0).translate(-2.4, 7.7, 0.2), 0x363b42),// rooftop pergola beam
-    colorize(new THREE.BoxGeometry(3.8, 0.22, 0.22).translate(-0.6, 8.3, 1.8), 0x363b42),
+    colorize(new THREE.BoxGeometry(12.2, 0.8, 12.6).translate(0, 0.4, 1.2), 0x484d56),    // concrete terrace base
+    colorize(new THREE.BoxGeometry(11.4, 0.35, 8.4).translate(0, 3.95, 0), 0xd8dce3),   // mid concrete slab
+    colorize(new THREE.BoxGeometry(9.0, 0.35, 7.2).translate(1.4, 7.25, -0.4), 0xd8dce3),// roof slab
+    colorize(new THREE.BoxGeometry(0.28, 1.4, 4.0).translate(-2.4, 7.85, 0.2), 0x363b42),// rooftop pergola
+    colorize(new THREE.BoxGeometry(3.8, 0.22, 0.22).translate(-0.6, 8.45, 1.8), 0x363b42),
+    colorize(new THREE.BoxGeometry(0.18, 2.4, 0.18).translate(2.8, 5.5, 3.0), 0x7a5436), // wood louver accent
+  ].map((g) => g.index ? g.toNonIndexed() : g));
+
+  // Archetype 3: L-Shaped Countryside Cottage (main wing + side wing, slate roofs, bay window, stone chimney)
+  const cotWalls = mergeGeometries([
+    new THREE.BoxGeometry(8.4, 4.6, 6.2).translate(-1.0, 2.8, 0),
+    new THREE.BoxGeometry(5.0, 4.2, 5.4).translate(3.4, 2.6, 1.6),
+  ].map((g) => g.index ? g.toNonIndexed() : g));
+  const cotTrim = mergeGeometries([
+    colorize(new THREE.BoxGeometry(9.0, 0.8, 6.8).translate(-1.0, 0.4, 0), 0x555962),
+    colorize(new THREE.BoxGeometry(5.6, 0.8, 6.0).translate(3.4, 0.4, 1.6), 0x555962),
+    colorize(new THREE.CylinderGeometry(4.6, 4.6, 9.4, 3, 1).rotateZ(Math.PI / 2).rotateX(Math.PI / 6).scale(1.0, 0.56, 1.04).translate(-1.0, 6.4, 0), 0x323b46), // slate roof 1
+    colorize(new THREE.CylinderGeometry(3.8, 3.8, 6.2, 3, 1).rotateX(Math.PI / 6).scale(1.04, 0.56, 1.0).translate(3.4, 5.9, 1.6), 0x323b46), // slate roof 2
+    colorize(new THREE.BoxGeometry(1.0, 2.8, 1.0).translate(-3.4, 7.6, -1.2), 0x5c5550), // stone chimney
+    colorize(new THREE.BoxGeometry(1.3, 2.2, 0.16).translate(-1.0, 1.6, 3.12), 0x452b18), // cottage door
   ].map((g) => g.index ? g.toNonIndexed() : g));
 
   const CHUNKS = 12, CSZ = SIZE / CHUNKS;
   const cBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const vBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
+  const tBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   let placed = 0, tries = 0;
-  while (placed < 140 && tries < 6000) {
+  while (placed < 420 && tries < 18000) {
     tries++;
     const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
-    const off = ROAD_W / 2 + 16 + Math.random() * 68;
-    const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * 14;
-    const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * 14;
+    const off = ROAD_W / 2 + 15 + Math.random() * 95;
+    const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * 16;
+    const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * 16;
     const nr = nearestAnyRoad(x, z, 1);
     if (nr && nr.d < nr.w / 2 + 13.5) continue;
     const h = sampleTerrain(x, z);
-    if (h < WATER + 3.5 || h > WATER + 120) continue;
+    if (h < WATER + 3.2 || h > WATER + 130) continue;
     const slope = (Math.abs(sampleTerrain(x + 4, z) - sampleTerrain(x - 4, z)) + Math.abs(sampleTerrain(x, z + 4) - sampleTerrain(x, z - 4))) / 8;
-    if (slope > 0.32) continue;
+    if (slope > 0.34) continue;
     const roadYaw = Math.atan2(-NX[i] * side, -NZ[i] * side);
-    const s = 0.92 + Math.random() * 0.35;
+    const s = 0.88 + Math.random() * 0.38;
     q.setFromAxisAngle(up, roadYaw + (Math.random() - 0.5) * 0.25);
     m4.compose(p.set(x, h - 0.35, z), q, sc.set(s, s, s));
     const cx = clamp(Math.floor((x + HALF) / CSZ), 0, CHUNKS - 1);
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
-    if (placed % 3 === 0) vBuckets[cz * CHUNKS + cx].push(m4.clone());
-    else cBuckets[cz * CHUNKS + cx].push(m4.clone());
+    const mod = placed % 3;
+    if (mod === 0) cBuckets[cz * CHUNKS + cx].push(m4.clone());
+    else if (mod === 1) vBuckets[cz * CHUNKS + cx].push(m4.clone());
+    else tBuckets[cz * CHUNKS + cx].push(m4.clone());
     const gx = clamp(Math.floor((x + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
     const gz = clamp(Math.floor((z + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
     TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 5.5 * s });
@@ -1949,31 +2009,22 @@ function buildBuildings() {
   }
   for (let bi = 0; bi < CHUNKS * CHUNKS; bi++) {
     const cx = (bi % CHUNKS + 0.5) * CSZ - HALF, cz = (Math.floor(bi / CHUNKS) + 0.5) * CSZ - HALF;
-    const cb = cBuckets[bi];
-    if (cb.length) {
-      const imW = new THREE.InstancedMesh(chaletWalls, bldgWallMat, cb.length);
-      const imT = new THREE.InstancedMesh(chaletTrim, trimMat, cb.length);
-      for (let k = 0; k < cb.length; k++) { imW.setMatrixAt(k, cb[k]); imT.setMatrixAt(k, cb[k]); }
-      for (const im of [imW, imT]) {
-        im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true;
-        im.matrixAutoUpdate = false; im.updateMatrix();
-        im.userData.cx = cx; im.userData.cz = cz;
-        treesGroup.add(im); treeChunkMeshes.push(im);
-      }
-    }
-    const vb = vBuckets[bi];
-    if (vb.length) {
-      const imW = new THREE.InstancedMesh(villaWalls, bldgWallMat, vb.length);
-      const imG = new THREE.InstancedMesh(villaGlass, bGlassMat, vb.length);
-      const imT = new THREE.InstancedMesh(villaTrim, trimMat, vb.length);
-      for (let k = 0; k < vb.length; k++) { imW.setMatrixAt(k, vb[k]); imG.setMatrixAt(k, vb[k]); imT.setMatrixAt(k, vb[k]); }
-      for (const im of [imW, imG, imT]) {
-        im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true;
-        im.matrixAutoUpdate = false; im.updateMatrix();
-        im.userData.cx = cx; im.userData.cz = cz;
-        treesGroup.add(im); treeChunkMeshes.push(im);
-      }
-    }
+    const pushInst = (geo, mat, arr) => {
+      if (!arr.length) return;
+      const im = new THREE.InstancedMesh(geo, mat, arr.length);
+      for (let k = 0; k < arr.length; k++) im.setMatrixAt(k, arr[k]);
+      im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true;
+      im.matrixAutoUpdate = false; im.updateMatrix();
+      im.userData.cx = cx; im.userData.cz = cz;
+      treesGroup.add(im); treeChunkMeshes.push(im);
+    };
+    pushInst(chaletWalls, bldgWallMat, cBuckets[bi]);
+    pushInst(chaletTrim, trimMat, cBuckets[bi]);
+    pushInst(villaWalls, bldgWallMat, vBuckets[bi]);
+    pushInst(villaGlass, bGlassMat, vBuckets[bi]);
+    pushInst(villaTrim, trimMat, vBuckets[bi]);
+    pushInst(cotWalls, bldgWallMat, tBuckets[bi]);
+    pushInst(cotTrim, trimMat, tBuckets[bi]);
   }
 }
 
