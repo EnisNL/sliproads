@@ -1775,18 +1775,16 @@ function buildTrees() {
 
   const leafCards = [];
   const clusterPos = [
-    [0.0,  4.8,  0.0, 4.3], [-1.7, 3.6, 0.6, 3.5], [1.7, 3.7, -0.6, 3.5],
-    [0.4,  3.8,  1.7, 3.4], [-0.5, 3.9, -1.7, 3.4], [0.8, 5.7, 0.3, 3.2],
-    [-0.9, 5.5, -0.4, 3.2], [0.0, 6.4, 0.0, 2.9], [-2.1, 2.8, -0.7, 3.0],
-    [2.0,  2.9,  0.8, 3.0], [1.1, 4.8, -1.4, 3.0], [-1.1, 4.7, 1.4, 3.0],
-    [0.0,  2.9,  1.4, 2.8], [0.0, 2.9, -1.4, 2.8],
+    [0.0,  4.8,  0.0, 5.0], [-1.8, 3.6, 0.7, 4.1], [1.8, 3.7, -0.7, 4.1],
+    [0.5,  3.8,  1.8, 4.0], [-0.5, 3.9, -1.8, 4.0], [0.9, 5.8, 0.3, 3.8],
+    [-0.9, 5.6, -0.4, 3.8], [0.0, 6.6, 0.0, 3.4], [0.0, 2.9, 0.0, 3.8],
   ];
   for (let ci = 0; ci < clusterPos.length; ci++) {
     const [cx, cy, cz, sz] = clusterPos[ci];
-    for (let k = 0; k < 3; k++) {
+    for (let k = 0; k < 2; k++) {
       const card = new THREE.PlaneGeometry(sz, sz, 1, 1);
-      card.rotateX((k === 2 ? 1.1 : 0.32) + (ci % 3) * 0.15);
-      card.rotateY((k * Math.PI * 2) / 3 + ci * 0.7);
+      card.rotateX((k === 1 ? 0.95 : 0.32) + (ci % 3) * 0.16);
+      card.rotateY((k * Math.PI * 0.5) + ci * 0.85);
       card.translate(cx, cy, cz);
       leafCards.push(card.toNonIndexed());
     }
@@ -1798,18 +1796,18 @@ function buildTrees() {
   });
 
   // 2. Tall Dense Alpine Spruce / Fir (7 drooping bough tiers starting low at 1.3m to form an opaque forest wall)
-  const spruceTrunkGeo = colorize(new THREE.CylinderGeometry(0.06, 0.34, 9.2, 7).translate(0, 4.6, 0), 0x3f2a19).toNonIndexed();
+  const spruceTrunkGeo = colorize(new THREE.CylinderGeometry(0.06, 0.34, 9.2, 6).translate(0, 4.6, 0), 0x3f2a19).toNonIndexed();
   const spruceCards = [];
-  for (let tier = 0; tier < 7; tier++) {
-    const ty = 1.4 + tier * 1.18;
-    const rad = 3.2 - tier * 0.38;
-    const bCount = tier < 4 ? 5 : 4;
+  for (let tier = 0; tier < 5; tier++) {
+    const ty = 1.4 + tier * 1.62;
+    const rad = 3.55 - tier * 0.55;
+    const bCount = tier < 3 ? 4 : 3;
     for (let b = 0; b < bCount; b++) {
-      const a = (b / bCount) * Math.PI * 2 + tier * 0.65;
-      const bg = new THREE.PlaneGeometry(rad * 1.35, rad * 1.55, 1, 1);
-      bg.rotateX(0.72 + tier * 0.04);
+      const a = (b / bCount) * Math.PI * 2 + tier * 0.72;
+      const bg = new THREE.PlaneGeometry(rad * 1.55, rad * 1.75, 1, 1);
+      bg.rotateX(0.70 + tier * 0.05);
       bg.rotateY(a);
-      bg.translate(Math.sin(a) * rad * 0.36, ty, Math.cos(a) * rad * 0.36);
+      bg.translate(Math.sin(a) * rad * 0.34, ty, Math.cos(a) * rad * 0.34);
       spruceCards.push(bg.toNonIndexed());
     }
   }
@@ -1898,7 +1896,7 @@ function buildTrees() {
   });
 
   // Dense overarching multi-species tree tunnel surrounding the ENTIRE road (~89% side occlusion, leaning inward over road)
-  const CHUNKS = 12, CSZ = SIZE / CHUNKS;
+  const CHUNKS = 16, CSZ = SIZE / CHUNKS;
   const oakBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const spruceBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const birchBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
@@ -1909,17 +1907,18 @@ function buildTrees() {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qTilt = new THREE.Quaternion(), qSpin = new THREE.Quaternion(), qFlat = new THREE.Quaternion();
   const sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), xAxis = new THREE.Vector3(1, 0, 0);
 
-  const tryPlaceTree = (i, side, off, jitterAmt, leanMin, leanMax, scaleMin, scaleMax, denseChance = 1.0) => {
+  const tryPlaceTree = (i, side, off, jitterAmt, leanMin, leanMax, scaleMin, scaleMax, denseChance = 1.0, addCollider = true) => {
     if (denseChance < 1.0 && Math.random() > denseChance) return;
     const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * jitterAmt;
     const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * jitterAmt;
+    if (Math.abs(x) > HALF - 40 || Math.abs(z) > HALF - 40) return;
     const nr = nearestAnyRoad(x, z, 1);
-    if (!nr || nr.d < nr.w / 2 + 3.0) return;
-    if (!nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF + 3 && nr.d < nr.w / 2 + 16) return;
+    if (nr && nr.d < nr.w / 2 + 3.0) return;
+    if (nr && !nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF + 3 && nr.d < nr.w / 2 + 16) return;
     const h = sampleTerrain(x, z);
     if (h < WATER + 1.5) return;
     const slope = (Math.abs(sampleTerrain(x + 3, z) - sampleTerrain(x - 3, z)) + Math.abs(sampleTerrain(x, z + 3) - sampleTerrain(x, z - 3))) / 6;
-    if (slope > 0.92 || h > RY[i] + 320) return;
+    if (slope > 0.94 || h > RY[i] + 340) return;
     const s = scaleMin + Math.random() * (scaleMax - scaleMin);
     const inX = -NX[i] * side, inZ = -NZ[i] * side;
     const lean = leanMin + Math.random() * (leanMax - leanMin);
@@ -1932,49 +1931,54 @@ function buildTrees() {
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
     const ci = cz * CHUNKS + cx;
     const r = Math.random();
-    if (h < WATER + 16 && r < 0.32) palmBuckets[ci].push(m4.clone());
-    else if (r < 0.30) spruceBuckets[ci].push(m4.clone());
-    else if (r < 0.52) sakuraBuckets[ci].push(m4.clone());
-    else if (r < 0.76) oakBuckets[ci].push(m4.clone());
+    if (h < WATER + 16 && r < 0.30) palmBuckets[ci].push(m4.clone());
+    else if (r < 0.31) spruceBuckets[ci].push(m4.clone());
+    else if (r < 0.53) sakuraBuckets[ci].push(m4.clone());
+    else if (r < 0.77) oakBuckets[ci].push(m4.clone());
     else if (r < 0.90) pineBuckets[ci].push(m4.clone());
     else birchBuckets[ci].push(m4.clone());
-    qFlat.setFromAxisAngle(up, Math.random() * Math.PI * 2);
-    const aoM = new THREE.Matrix4();
-    aoM.compose(p.set(x, h + 0.08, z), qFlat, sc.set(s * 1.2, 1, s * 1.2));
-    treeAoBuckets[ci].push(aoM);
-    const gx = clamp(Math.floor((x + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
-    const gz = clamp(Math.floor((z + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
-    TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 0.45 * s });
+    if (off < 55) {
+      qFlat.setFromAxisAngle(up, Math.random() * Math.PI * 2);
+      const aoM = new THREE.Matrix4();
+      aoM.compose(p.set(x, h + 0.08, z), qFlat, sc.set(s * 1.25, 1, s * 1.25));
+      treeAoBuckets[ci].push(aoM);
+    }
+    if (addCollider) {
+      const gx = clamp(Math.floor((x + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
+      const gz = clamp(Math.floor((z + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
+      TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 0.45 * s });
+    }
   };
 
   // Row 1: Continuous overarching tunnel wall along the entire road (~6m spacing, leaning 12°-19° inward over road!)
-  const step1 = Math.max(2, Math.round(6.2 / SP));
+  const step1 = Math.max(1, Math.round(3.6 / SP));
   for (let i = 0; i < M; i += step1) {
     for (const side of [-1, 1]) {
       // Leave ~11% rare scenic glimpse openings
       const glimpse = Math.sin(i * 0.035 + side * 1.7) > 0.88;
       if (glimpse) continue;
-      tryPlaceTree(i, side, ROAD_W / 2 + 3.1 + Math.random() * 2.4, 2.2, 0.21, 0.33, 1.05, 1.65, 1.0);
+      tryPlaceTree(i, side, ROAD_W / 2 + 3.1 + Math.random() * 2.2, 2.0, 0.21, 0.35, 1.05, 1.70, 1.0, true);
     }
   }
-  // Row 2: Staggered dense sightline-blocking wall right behind Row 1 (~8.5m spacing, leaning 5°-11° inward)
-  const step2 = Math.max(2, Math.round(8.5 / SP));
+  const step2 = Math.max(1, Math.round(4.4 / SP));
   for (let i = 1; i < M; i += step2) {
     for (const side of [-1, 1]) {
       const glimpse = Math.sin(i * 0.035 + side * 1.7) > 0.90;
       if (glimpse) continue;
-      tryPlaceTree(i, side, ROAD_W / 2 + 7.8 + Math.random() * 6.5, 4.0, 0.09, 0.19, 1.00, 1.75, 0.92);
+      tryPlaceTree(i, side, ROAD_W / 2 + 7.2 + Math.random() * 6.8, 3.6, 0.10, 0.22, 1.00, 1.80, 0.95, true);
     }
   }
-  // Row 3: Deep forest backdrop behind the roadside curtain
-  for (let k = 0; k < 1400; k++) {
+  // Row 3: Deep roadside forest band (14m-68m from road)
+  for (let k = 0; k < 7500; k++) {
     const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
-    tryPlaceTree(i, side, ROAD_W / 2 + 16 + Math.random() * 28, 8.0, 0.0, 0.08, 0.95, 1.80, 1.0);
+    tryPlaceTree(i, side, ROAD_W / 2 + 14 + Math.pow(Math.random(), 1.15) * 54, 10.0, 0.0, 0.09, 0.95, 1.85, 1.0, true);
+  }
+  // Row 4: Vast alpine wilderness & mountain hillside canopy (60m-240m deep across the entire map)
+  for (let k = 0; k < 14000; k++) {
+    const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
+    tryPlaceTree(i, side, ROAD_W / 2 + 58 + Math.random() * 190, 26.0, 0.0, 0.05, 0.92, 1.95, 1.0, false);
   }
   const addSpecies = (buckets, tGeo, tMat, cGeo, cMat) => {
-    const depthMat = new THREE.MeshDepthMaterial({
-      depthPacking: THREE.RGBADepthPacking, map: cMat.map, alphaTest: cMat.alphaTest,
-    });
     for (let bi = 0; bi < buckets.length; bi++) {
       const b = buckets[bi];
       if (!b.length) continue;
@@ -1982,8 +1986,7 @@ function buildTrees() {
       const imCanopy = new THREE.InstancedMesh(cGeo, cMat, b.length);
       for (let k = 0; k < b.length; k++) { imTrunk.setMatrixAt(k, b[k]); imCanopy.setMatrixAt(k, b[k]); }
       imTrunk.castShadow = true; imTrunk.receiveShadow = true;
-      imCanopy.castShadow = true; imCanopy.receiveShadow = true;
-      imCanopy.customDepthMaterial = depthMat;
+      imCanopy.castShadow = false; imCanopy.receiveShadow = true;
       const cx = (bi % CHUNKS + 0.5) * CSZ - HALF, cz = (Math.floor(bi / CHUNKS) + 0.5) * CSZ - HALF;
       for (const im of [imTrunk, imCanopy]) {
         im.computeBoundingSphere();
@@ -2053,14 +2056,14 @@ function buildTrees() {
 
   const bushBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const grassBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
-  for (let k = 0; k < 2400; k++) {
+  for (let k = 0; k < 4200; k++) {
     const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
-    const off = ROAD_W / 2 + 2.4 + Math.pow(Math.random(), 1.5) * 26;
+    const off = ROAD_W / 2 + 2.4 + Math.pow(Math.random(), 1.45) * 32;
     const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * 8;
     const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * 8;
     const nr = nearestAnyRoad(x, z, 1);
-    if (!nr || nr.d < nr.w / 2 + 2.2) continue;
-    if (!nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF + 4 && nr.d < nr.w / 2 + 12) continue;
+    if (nr && nr.d < nr.w / 2 + 2.2) continue;
+    if (nr && !nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF + 4 && nr.d < nr.w / 2 + 12) continue;
     const h = sampleTerrain(x, z);
     if (h < WATER + 2.4) continue;
     const s = 0.75 + Math.random() * 0.95;
@@ -2068,7 +2071,7 @@ function buildTrees() {
     m4.compose(p.set(x, h - 0.06, z), q, sc.set(s, s, s));
     const cx = clamp(Math.floor((x + HALF) / CSZ), 0, CHUNKS - 1);
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
-    if (k < 950) bushBuckets[cz * CHUNKS + cx].push(m4.clone());
+    if (k < 1650) bushBuckets[cz * CHUNKS + cx].push(m4.clone());
     else grassBuckets[cz * CHUNKS + cx].push(m4.clone());
   }
   for (let bi = 0; bi < CHUNKS * CHUNKS; bi++) {
@@ -3130,6 +3133,49 @@ function setTrafficCount(n) {
   if (pp) pp.value = String(trafficCount);
   if (bt) bt.textContent = 'TRAFFIC: ' + trafficCount;
 }
+function carHalfExtents(spec) {
+  if (!spec) return { hw: 0.98, hl: 2.25 };
+  if (spec.shape === 'truck') return { hw: 1.08, hl: 2.48 };
+  if (spec.shape === 'box' || spec.shape === 'suv') return { hw: 1.02 * (spec.rearW || 1), hl: 2.30 };
+  return { hw: 0.98 * (spec.rearW || 1), hl: 2.26 };
+}
+
+// Zero-GC 2D Oriented Bounding Box (SAT) collision test — returns true & MTV (pointing B -> A) on overlap
+const _satOut = { nx: 0, nz: 0, pen: 0, cx: 0, cz: 0 };
+function satOBB(ax, az, afx, afz, ahw, ahl, bx, bz, bfx, bfz, bhw, bhl, out) {
+  const arx = -afz, arz = afx;
+  const brx = -bfz, brz = bfx;
+  const dx = ax - bx, dz = az - bz;
+  let minPen = 1e9, bestNx = 0, bestNz = 0;
+
+  // Test 4 separating axes: A right, A fwd, B right, B fwd
+  for (let ai = 0; ai < 4; ai++) {
+    let ux, uz;
+    if (ai === 0) { ux = arx; uz = arz; }
+    else if (ai === 1) { ux = afx; uz = afz; }
+    else if (ai === 2) { ux = brx; uz = brz; }
+    else { ux = bfx; uz = bfz; }
+    const rA = Math.abs(ux * arx + uz * arz) * ahw + Math.abs(ux * afx + uz * afz) * ahl;
+    const rB = Math.abs(ux * brx + uz * brz) * bhw + Math.abs(ux * bfx + uz * bfz) * bhl;
+    const dist = dx * ux + dz * uz;
+    const pen = (rA + rB) - Math.abs(dist);
+    if (pen <= 0) return false;
+    if (pen < minPen) {
+      minPen = pen;
+      const s = dist >= 0 ? 1 : -1;
+      bestNx = ux * s;
+      bestNz = uz * s;
+    }
+  }
+  out.nx = bestNx; out.nz = bestNz; out.pen = minPen;
+  // Approximate world contact point on A's facing corner/edge
+  const saR = -(bestNx * arx + bestNz * arz) >= 0 ? 1 : -1;
+  const saF = -(bestNx * afx + bestNz * afz) >= 0 ? 1 : -1;
+  out.cx = ax + arx * saR * ahw * 0.72 + afx * saF * ahl * 0.72;
+  out.cz = az + arz * saR * ahw * 0.72 + afz * saF * ahl * 0.72;
+  return true;
+}
+
 function spawnTraffic() {
   const colors = [0xffffff, 0x1e2024, 0x1e4fd8, 0xbec4ce, 0x22783a, 0xe8a800, 0x6b1d1d, 0x102a48, 0xeef2f6, 0x525860];
   const MAX_N = 72;
@@ -3137,14 +3183,18 @@ function spawnTraffic() {
     const mesh = makeCar(colors[k % colors.length], false);
     mesh.visible = k < trafficCount;
     scene.add(mesh);
-    traffic.push({ mesh, s: 120 + (k / MAX_N) * (M - 200), dir: k % 2 === 0 ? 1 : -1, base: 19 + Math.random() * 10, speed: 20, x: 0, z: 0, h: 0, nm: false });
+    traffic.push({
+      mesh, s: 120 + (k / MAX_N) * (M - 200), dir: k % 2 === 0 ? 1 : -1,
+      base: 19 + Math.random() * 10, speed: 20, x: 0, z: 0, h: 0, nm: false,
+      hw: 0.98, hl: 2.25, kx: 0, kz: 0, kox: 0, koz: 0, kYaw: 0, kSpin: 0, hitT: 0,
+    });
   }
 }
 
 function updateTraffic(dt) {
   for (let k = 0; k < trafficCount; k++) {
     const t = traffic[k];
-    let target = t.base;
+    let target = t.hitT > 0 ? t.base * 0.35 : t.base;
     for (let m = 0; m < trafficCount; m++) {
       const o = traffic[m];
       if (o === t || o.dir !== t.dir) continue;
@@ -3152,21 +3202,39 @@ function updateTraffic(dt) {
       gap *= SP;
       if (gap < 30) target = Math.min(target, o.speed * (gap < 12 ? 0.6 : 1));
     }
-    t.speed = lerp(t.speed, target, 1 - Math.exp(-dt * 1.5));
+    t.speed = lerp(t.speed, target, 1 - Math.exp(-dt * 1.6));
     t.s = ((t.s + t.dir * t.speed * dt / SP) % M + M) % M;
     const i = Math.floor(t.s), j = (i + 1) % M, f = t.s - i;
     const off = ROAD_W / 4 * t.dir;
-    t.x = lerp(RX[i], RX[j], f) + lerp(NX[i], NX[j], f) * off;
-    t.z = lerp(RZ[i], RZ[j], f) + lerp(NZ[i], NZ[j], f) * off;
-    const y = lerp(RY[i], RY[j], f) + 0.03;
-    t.h = Math.atan2(lerp(TX[i], TX[j], f) * t.dir, lerp(TZ[i], TZ[j], f) * t.dir);
+    const baseX = lerp(RX[i], RX[j], f) + lerp(NX[i], NX[j], f) * off;
+    const baseZ = lerp(RZ[i], RZ[j], f) + lerp(NZ[i], NZ[j], f) * off;
+    const baseH = Math.atan2(lerp(TX[i], TX[j], f) * t.dir, lerp(TZ[i], TZ[j], f) * t.dir);
+    if (t.hitT > 0 || Math.abs(t.kox) > 0.01 || Math.abs(t.koz) > 0.01 || Math.abs(t.kYaw) > 0.005 || Math.abs(t.kx) > 0.05 || Math.abs(t.kz) > 0.05) {
+      t.hitT = Math.max(0, t.hitT - dt);
+      t.kox = clamp(t.kox + t.kx * dt, -14, 14);
+      t.koz = clamp(t.koz + t.kz * dt, -14, 14);
+      t.kYaw += t.kSpin * dt;
+      const dampV = Math.exp(-dt * 2.6), dampS = Math.exp(-dt * 3.1);
+      t.kx *= dampV; t.kz *= dampV; t.kSpin *= dampS;
+      if (t.hitT <= 0) {
+        const rec = 1 - Math.exp(-dt * 1.15);
+        t.kox = lerp(t.kox, 0, rec);
+        t.koz = lerp(t.koz, 0, rec);
+        t.kYaw = lerp(t.kYaw, 0, rec);
+      }
+    }
+    t.x = baseX + t.kox;
+    t.z = baseZ + t.koz;
+    t.h = baseH + t.kYaw;
+    const knocked = (Math.abs(t.kox) + Math.abs(t.koz)) > 0.25;
+    const y = (knocked ? groundHeight(t.x, t.z) : lerp(RY[i], RY[j], f)) + 0.03;
     t.mesh.position.set(t.x, y, t.z);
-    t.mesh.rotation.set(-Math.atan2((RY[j] - RY[i]) * t.dir, SP), t.h, 0, 'YXZ');
+    t.mesh.rotation.set(-Math.atan2((RY[j] - RY[i]) * t.dir, SP), t.h, clamp(-t.kSpin * 0.06, -0.18, 0.18), 'YXZ');
     const dSq = (t.x - car.x) ** 2 + (t.z - car.z) ** 2;
     const vis = dSq < 78400; // 280m max draw distance
     t.mesh.visible = vis;
     if (vis) {
-      const near = dSq < 2025; // 45m LOD0 (ferrari.glb) vs LOD1 (4-mesh proxy)
+      const near = dSq < 2025; // 45m LOD0 vs LOD1
       const ud = t.mesh.userData;
       if (ud.lod0 && ud.lod1) { ud.lod0.visible = near; ud.lod1.visible = !near; }
       if (near) for (const w of ud.wheels) w.rotation.x += t.speed * dt / 0.36;
@@ -3184,32 +3252,70 @@ function popup(text, color = '#fff') {
 
 function interactTraffic(dt) {
   const speed = Math.hypot(car.vx, car.vz);
+  const pExt = carHalfExtents(CAR_SPECS[carIdx]);
+  const pfx = Math.sin(car.heading), pfz = Math.cos(car.heading);
+  const prx = -pfz, prz = pfx;
   crashCool -= dt;
   for (let k = 0; k < trafficCount; k++) {
     const t = traffic[k];
     const px = car.x - t.x, pz = car.z - t.z;
-    if (Math.hypot(px, pz) > 30) { t.nm = false; continue; }
+    const distSq = px * px + pz * pz;
+    if (distSq > 900) { t.nm = false; continue; }
     const tfx = Math.sin(t.h), tfz = Math.cos(t.h);
-    const clx = px * -tfz + pz * tfx, clz = px * tfx + pz * tfz;
-    if (Math.abs(clx) < 1.98 && Math.abs(clz) < 4.4) {
-      const penX = 1.98 - Math.abs(clx), penZ = 4.4 - Math.abs(clz);
-      if (penX < penZ) { const s = Math.sign(clx) * penX; car.x += -tfz * s; car.z += tfx * s; }
-      else { const s = Math.sign(clz) * penZ; car.x += tfx * s; car.z += tfz * s; }
-      if (crashCool <= 0) {
-        car.vx = car.vx * 0.45 + tfx * t.speed * 0.3; car.vz = car.vz * 0.45 + tfz * t.speed * 0.3;
-        shake = Math.min(1, speed / 28); crashCool = 1;
-        const pts = Math.floor(score);
-        if (pts > 0) {
-          recordTopScore(pts);
-          if (pts > bestScore) bestScore = pts;
-          saveProfile();
+    if (distSq < 42 && satOBB(car.x, car.z, pfx, pfz, pExt.hw, pExt.hl, t.x, t.z, tfx, tfz, t.hw, t.hl, _satOut)) {
+      const nx = _satOut.nx, nz = _satOut.nz, pen = _satOut.pen;
+      // Separate both cars along true minimum translation vector
+      car.x += nx * pen * 0.65;
+      car.z += nz * pen * 0.65;
+      t.kox -= nx * pen * 0.45;
+      t.koz -= nz * pen * 0.45;
+      t.x -= nx * pen * 0.45;
+      t.z -= nz * pen * 0.45;
+
+      const tvx = tfx * t.speed + t.kx, tvz = tfz * t.speed + t.kz;
+      const rvx = car.vx - tvx, rvz = car.vz - tvz;
+      const vn = rvx * nx + rvz * nz;
+      if (vn < 0) {
+        const impact = Math.abs(vn);
+        const restitution = 0.62;
+        const j = Math.max((1 + restitution) * impact, Math.min(8.5, impact + 3.2));
+        // Throw player away from impact normal + add corner spin torque
+        car.vx += nx * j * 0.68;
+        car.vz += nz * j * 0.68;
+        car.vx *= 0.84; car.vz *= 0.84;
+        // Throw & spin NPC car in opposite direction
+        t.kx -= nx * j * 0.92;
+        t.kz -= nz * j * 0.92;
+        t.speed *= 0.42;
+        t.hitT = Math.max(t.hitT, 2.6);
+
+        const rPx = _satOut.cx - car.x, rPz = _satOut.cz - car.z;
+        const rTx = _satOut.cx - t.x, rTz = _satOut.cz - t.z;
+        const torqueP = (rPx * nz - rPz * nx) * impact * 0.085;
+        const torqueT = -(rTx * nz - rTz * nx) * impact * 0.14;
+        car.yawRate = clamp(car.yawRate + torqueP, -4.8, 4.8);
+        t.kSpin = clamp(t.kSpin + torqueT, -6.5, 6.5);
+        car.vF = car.vx * pfx + car.vz * pfz;
+        car.vR = car.vx * prx + car.vz * prz;
+
+        if (crashCool <= 0) {
+          playCrashSound(impact);
+          shake = clamp(impact / 22, 0.22, 1.0);
+          crashCool = 0.45;
+          const pts = Math.floor(score);
+          if (pts > 0) {
+            recordTopScore(pts);
+            if (pts > bestScore) bestScore = pts;
+            saveProfile();
+          }
+          if (combo > 1 || impact > 6 || score > 0) popup('CRASH!', '#ff5050');
+          score = 0; combo = 1; comboTimer = 0;
         }
-        if (combo > 1 || speed > 10 || score > 0) popup('CRASH', '#ff5050');
-        score = 0; combo = 1; comboTimer = 0;
       }
       t.nm = true;
       continue;
     }
+    const clx = px * -tfz + pz * tfx, clz = px * tfx + pz * tfz;
     const rel = Math.hypot(car.vx - tfx * t.speed, car.vz - tfz * t.speed);
     if (!t.nm && speed > 22 && rel > 8 && Math.abs(clx) < 3.4 && Math.abs(clz) < 2.6) {
       t.nm = true;
@@ -3217,6 +3323,29 @@ function interactTraffic(dt) {
       score += pts;
       popup(`NEAR MISS +${pts}`, combo >= 5 ? '#ffd23f' : '#7dd3fc');
       combo = Math.min(10, combo + 1); comboTimer = 5;
+    }
+  }
+  // True OBB collision against online multiplayer friends' cars
+  for (const r of remotes.values()) {
+    const rx = r.mesh.position.x, rz = r.mesh.position.z;
+    const d2 = (car.x - rx) ** 2 + (car.z - rz) ** 2;
+    if (d2 > 42) continue;
+    const rExt = carHalfExtents(CAR_SPECS[r.carIdx] || CAR_SPECS[0]);
+    const rq = r.mesh.quaternion;
+    const rfx = 2 * (rq.x * rq.z + rq.w * rq.y);
+    const rfz = 1 - 2 * (rq.x * rq.x + rq.y * rq.y);
+    const rLen = Math.hypot(rfx, rfz) || 1;
+    if (satOBB(car.x, car.z, pfx, pfz, pExt.hw, pExt.hl, rx, rz, rfx / rLen, rfz / rLen, rExt.hw, rExt.hl, _satOut)) {
+      const nx = _satOut.nx, nz = _satOut.nz, pen = _satOut.pen;
+      car.x += nx * pen * 0.9; car.z += nz * pen * 0.9;
+      const vn = (car.vx - (rfx / rLen) * r.vF) * nx + (car.vz - (rfz / rLen) * r.vF) * nz;
+      if (vn < 0) {
+        const imp = Math.abs(vn), j = Math.max(1.6 * imp, 4.0);
+        car.vx += nx * j * 0.75; car.vz += nz * j * 0.75;
+        car.yawRate = clamp(car.yawRate + ((_satOut.cx - car.x) * nz - (_satOut.cz - car.z) * nx) * imp * 0.08, -4.5, 4.5);
+        car.vF = car.vx * pfx + car.vz * pfz; car.vR = car.vx * prx + car.vz * prz;
+        if (crashCool <= 0) { playCrashSound(imp); shake = clamp(imp / 22, 0.2, 0.9); crashCool = 0.45; }
+      }
     }
   }
 }
@@ -3599,29 +3728,38 @@ function updatePlayer(dt) {
   car.x = clamp(car.x + car.vx * dt, -HALF + 60, HALF - 60);
   car.z = clamp(car.z + car.vz * dt, -HALF + 60, HALF - 60);
 
-  // Guardrail (siderail) real hitbox
+  // Guardrail (siderail) true OBB-projected hitbox with rebound throw & corner spin
+  const pExt = carHalfExtents(spec);
   const nrRail = nearestRoad(car.x, car.z, 2);
   const rwRail = nrRail ? roadWidthAt(nrRail.i) : ROAD_W;
-  if (nrRail && nrRail.d < rwRail / 2 + 1.45) {
+  if (nrRail && nrRail.d < rwRail / 2 + 2.6) {
     const ri = nrRail.i;
     const lat = (car.x - RX[ri]) * NX[ri] + (car.z - RZ[ri]) * NZ[ri];
     const side = lat >= 0 ? 1 : -1;
-    const limit = rwRail / 2 - 0.15;
-    if (hasRail(ri, side) && Math.abs(lat) > limit && Math.abs(lat) < rwRail / 2 + 1.45) {
+    const projHalf = Math.abs(nfX * NX[ri] + nfZ * NZ[ri]) * pExt.hl + Math.abs(nrX * NX[ri] + nrZ * NZ[ri]) * pExt.hw;
+    const railInner = rwRail / 2 + 0.55;
+    const limit = railInner - projHalf;
+    if (hasRail(ri, side) && Math.abs(lat) > limit && Math.abs(lat) < rwRail / 2 + 2.2) {
       const push = (Math.abs(lat) - limit) * side;
       car.x -= NX[ri] * push;
       car.z -= NZ[ri] * push;
       const vN = car.vx * NX[ri] + car.vz * NZ[ri];
       if (vN * side > 0) {
-        car.vx -= NX[ri] * vN * 1.35;
-        car.vz -= NZ[ri] * vN * 1.35;
-        car.vx *= 0.90; car.vz *= 0.90;
-        shake = Math.max(shake, clamp(sp / 30, 0.16, 0.55));
+        const imp = Math.abs(vN);
+        const kick = Math.max(imp * 1.58, Math.min(6.0, imp + 2.2));
+        car.vx -= NX[ri] * side * kick;
+        car.vz -= NZ[ri] * side * kick;
+        car.vx *= 0.86; car.vz *= 0.86;
+        // Corner scrape spins the nose back toward the road
+        const noseDot = (nfX * NX[ri] + nfZ * NZ[ri]) * side;
+        car.yawRate = clamp(car.yawRate - noseDot * clamp(imp * 0.22, 0.35, 2.8), -4.2, 4.2);
+        if (imp > 3.2) playCrashSound(imp * 0.85);
+        shake = Math.max(shake, clamp(imp / 20, 0.18, 0.72));
       }
     }
   }
 
-  // Tree trunk real hitbox (spatial grid lookup)
+  // Tree trunk true OBB-vs-circle hitbox (spatial grid lookup) with rebound throw & spin
   const tCell = SIZE / TREE_GRID_N;
   const cgx = clamp(Math.floor((car.x + HALF) / tCell), 0, TREE_GRID_N - 1);
   const cgz = clamp(Math.floor((car.z + HALF) / tCell), 0, TREE_GRID_N - 1);
@@ -3632,21 +3770,43 @@ function updatePlayer(dt) {
       const list = TREE_GRID[gz * TREE_GRID_N + gx];
       for (let ti = 0; ti < list.length; ti++) {
         const tr = list[ti];
-        const dx = car.x - tr.x, dz = car.z - tr.z;
-        const minD = 1.25 + tr.r;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < minD * minD && d2 > 1e-6) {
-          const d = Math.sqrt(d2), nx = dx / d, nz = dz / d;
-          car.x = tr.x + nx * minD;
-          car.z = tr.z + nz * minD;
-          const vn = car.vx * nx + car.vz * nz;
+        const dx = tr.x - car.x, dz = tr.z - car.z;
+        if (dx * dx + dz * dz > 16) continue;
+        // Transform tree center into car's oriented local frame
+        const lx = dx * nrX + dz * nrZ;
+        const lz = dx * nfX + dz * nfZ;
+        const clx = clamp(lx, -pExt.hw, pExt.hw);
+        const clz = clamp(lz, -pExt.hl, pExt.hl);
+        const ex = lx - clx, ez = lz - clz;
+        const d2 = ex * ex + ez * ez;
+        if (d2 < tr.r * tr.r) {
+          let lnx, lnz, pen;
+          if (d2 > 1e-6) {
+            const d = Math.sqrt(d2);
+            lnx = -ex / d; lnz = -ez / d; pen = tr.r - d;
+          } else {
+            const pxE = pExt.hw - Math.abs(lx), pzE = pExt.hl - Math.abs(lz);
+            if (pxE < pzE) { lnx = lx >= 0 ? -1 : 1; lnz = 0; pen = pxE + tr.r; }
+            else { lnx = 0; lnz = lz >= 0 ? -1 : 1; pen = pzE + tr.r; }
+          }
+          const wnx = nrX * lnx + nfX * lnz;
+          const wnz = nrZ * lnx + nfZ * lnz;
+          car.x += wnx * pen;
+          car.z += wnz * pen;
+          const vn = car.vx * wnx + car.vz * wnz;
           if (vn < 0) {
-            car.vx -= nx * vn * 1.45;
-            car.vz -= nz * vn * 1.45;
-            car.vx *= 0.55; car.vz *= 0.55;
-            shake = Math.min(1, sp / 18);
+            const imp = Math.abs(vn);
+            const kick = Math.max(imp * 1.68, Math.min(8.5, imp + 3.2));
+            car.vx += wnx * kick;
+            car.vz += wnz * kick;
+            car.vx *= 0.68; car.vz *= 0.68;
+            // Off-center bumper hit whips the car around the trunk!
+            const torque = (clx * lnz - clz * lnx) * imp * 0.14;
+            car.yawRate = clamp(car.yawRate + torque, -5.2, 5.2);
+            playCrashSound(imp * 1.15);
+            shake = clamp(imp / 16, 0.25, 1.0);
             if (score >= 10) { recordTopScore(score); if (score > bestScore) bestScore = Math.floor(score); saveProfile(); }
-            if (sp > 8 || score > 0) popup('TREE HIT!', '#ff5050');
+            if (imp > 5 || score > 0) popup('TREE HIT!', '#ff5050');
             score = 0; combo = 1; comboTimer = 0;
           }
         }
@@ -3654,6 +3814,8 @@ function updatePlayer(dt) {
     }
   }
 
+  vF = car.vx * nfX + car.vz * nfZ;
+  vR = car.vx * nrX + car.vz * nrZ;
   car.vF = vF; car.vR = vR;
 
   const gh = groundHeight(car.x, car.z);
@@ -3696,7 +3858,8 @@ function updatePlayer(dt) {
   const prevGear = car.gear;
   const absF = Math.abs(vF);
   if (vF < -0.5) { car.gear = 'R'; car.rpm = 1000 + absF / 15 * 4500; }
-  else if (absF < 0.5 && !thr) { car.gear = 'N'; car.rpm = lerp(car.rpm, 900, 0.1); }
+  else if (absF < 0.5 && parkBrk && thr) { car.gear = 'N'; car.rpm = lerp(car.rpm, 6400, 1 - Math.exp(-dt * 4.5)); }
+  else if (absF < 0.5 && !thr) { car.gear = 'N'; car.rpm = lerp(car.rpm, 880, 1 - Math.exp(-dt * 6)); }
   else {
     let g = 0; while (g < GEARS.length - 1 && absF > GEARS[g]) g++;
     const lo = g ? GEARS[g - 1] : 0;
@@ -4397,6 +4560,33 @@ const CAR_SOUNDS = [
   { cyl: 8,  cross: 1, pipeMs: 6.4, bark: 0.60, t1: 'sawtooth', t2: 'square',   mult: 1.0,  g2: 0.40, q: 2.2, fBase: 250, fScale: 0.22, tb: 0.015 }, // BMW X5 M SUV V8
   { cyl: 8,  cross: 1, pipeMs: 6.0, bark: 0.66, t1: 'sawtooth', t2: 'sawtooth', mult: 1.5,  g2: 0.34, q: 2.8, fBase: 290, fScale: 0.25, tb: 0.018 }, // Lamborghini Urus SUV V8
 ];
+let lastCrashSfx = 0;
+function playCrashSound(impact) {
+  if (!audio || muted || paused || !started) return;
+  const now = performance.now();
+  if (now - lastCrashSfx < 110) return;
+  lastCrashSfx = now;
+  const ctx = audio.ctx, t = ctx.currentTime;
+  const mag = clamp(impact / 20, 0.25, 1.0);
+  // Heavy low-end chassis thud
+  const osc = ctx.createOscillator();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(115 + mag * 45, t);
+  osc.frequency.exponentialRampToValueAtTime(26, t + 0.18);
+  audio.crOg.gain.cancelScheduledValues(t);
+  audio.crOg.gain.setValueAtTime(0.45 * mag, t);
+  audio.crOg.gain.exponentialRampToValueAtTime(0.001, t + 0.20);
+  osc.connect(audio.crOg);
+  osc.start(t); osc.stop(t + 0.21);
+  // Metallic crunch burst
+  const ns = ctx.createBufferSource(); ns.buffer = audio.crBuf;
+  audio.crFilter.frequency.setValueAtTime(420 + mag * 550, t);
+  audio.crNg.gain.cancelScheduledValues(t);
+  audio.crNg.gain.setValueAtTime(0.38 * mag, t);
+  audio.crNg.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+  ns.connect(audio.crFilter);
+  ns.start(t);
+}
 let lastBackfire = 0;
 function playBackfire() {
   if (!audio || muted || paused || !started) return;
@@ -4438,7 +4628,7 @@ const PISTON_WORKLET_CODE = `
 class PistonEngineProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
-      { name: 'rpm', defaultValue: 900, minValue: 500, maxValue: 9000, automationRate: 'k-rate' },
+      { name: 'rpm', defaultValue: 880, minValue: 500, maxValue: 9000, automationRate: 'k-rate' },
       { name: 'throttle', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
       { name: 'gain', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' }
     ];
@@ -4449,38 +4639,50 @@ class PistonEngineProcessor extends AudioWorkletProcessor {
     this.cyl = 8;
     this.cross = 1;
     this.bark = 0.6;
-    this.delayLen = Math.max(32, Math.floor(sampleRate * 0.007));
-    this.delay = new Float32Array(2048);
-    this.dIdx = 0;
+    this.pipeMs = 6.5;
     this.pulse = 0;
-    this.clack = 0;
-    this.noiseEnv = 0;
-    this.lp1 = 0;
-    this.lp2 = 0;
-    this.bpClack = 0;
+    this.pDc = 0;
+    this.puffEnv = 0;
+    this.mechEnv = 0;
+    this.resX = 0;
+    this.resV = 0;
+    this.nLp = 0;
+    this.mLp = 0;
+    this.muf1 = 0;
+    this.muf2 = 0;
     this.hp = 0;
     this.lastOut = 0;
     this.seed = 1234567;
     this.nextFireIdx = 0;
     this.angles = [];
+    this.cylVar = [];
     this.rebuildAngles();
     this.port.onmessage = (e) => {
       if (e.data.cyl) this.cyl = e.data.cyl;
       if (typeof e.data.cross === 'number') this.cross = e.data.cross;
       if (typeof e.data.bark === 'number') this.bark = e.data.bark;
-      if (e.data.pipeMs) this.delayLen = Math.max(32, Math.min(2000, Math.floor(sampleRate * e.data.pipeMs * 0.001)));
+      if (e.data.pipeMs) this.pipeMs = e.data.pipeMs;
       this.rebuildAngles();
     };
   }
   rebuildAngles() {
     const PI4 = Math.PI * 4;
     this.angles = [];
+    this.cylVar = [];
     if (this.cyl === 8 && this.cross) {
-      // Cross-plane V8 uneven firing cadence (all angles strictly < 720 deg) for authentic V8 chop
-      const deg = [0, 85, 255, 345, 435, 525, 610, 695];
+      // Cross-plane V8 uneven firing cadence (strictly < 720 deg) for authentic V8 burble
+      const deg = [0, 82, 255, 342, 436, 524, 610, 694];
       for (let i = 0; i < 8; i++) this.angles.push((deg[i] / 720) * PI4);
     } else {
-      for (let i = 0; i < this.cyl; i++) this.angles.push((i / this.cyl) * PI4);
+      // Slight per-bank timing spread so even 12/16-cyl cars sound organically mechanical, never robotic
+      for (let i = 0; i < this.cyl; i++) {
+        const bankJit = ((i & 1) ? 0.06 : -0.04) / this.cyl;
+        this.angles.push(Math.min(0.992, Math.max(0, (i / this.cyl) + bankJit)) * PI4);
+      }
+    }
+    for (let i = 0; i < this.angles.length; i++) {
+      // Distinct per-cylinder compression strength + stronger bank-1 collector pulse
+      this.cylVar.push((0.82 + ((i * 37) % 11) * 0.04) * (i === 0 || i === (this.angles.length >> 1) ? 1.26 : 0.92));
     }
     this.nextFireIdx = 0;
     while (this.nextFireIdx < this.angles.length && this.crank > this.angles[this.nextFireIdx]) this.nextFireIdx++;
@@ -4498,42 +4700,64 @@ class PistonEngineProcessor extends AudioWorkletProcessor {
     if (gain < 0.0005) { out.fill(0); return true; }
     const PI4 = Math.PI * 4;
     const dCrank = (rpm / 60) * Math.PI * 2 / sampleRate;
-    const rpmNorm = Math.min(1, Math.max(0, (rpm - 800) / 7000));
-    const cutoff = 0.06 + this.bark * 0.14 + thr * 0.16 + rpmNorm * 0.18;
-    const decay = 0.985 - rpmNorm * 0.014;
-    const nDecay = 0.976 - rpmNorm * 0.012;
+    const rpmNorm = Math.min(1, Math.max(0, (rpm - 750) / 7000));
+    const fireHz = Math.max(12, (rpm / 120) * this.cyl);
+    // Strictly damped spring-mass exhaust manifold chamber (zero feedback comb ringing!)
+    const basePipeHz = Math.max(54, Math.min(108, 440 / Math.max(3.5, this.pipeMs)));
+    const fRes = basePipeHz + rpmNorm * 165 + this.bark * 26 + thr * 32;
+    const w = Math.min(0.45, (2 * Math.PI * fRes) / sampleRate);
+    const w2 = w * w;
+    const damp = 0.28 + (1 - thr) * 0.08; // heavy natural muffler damping — impossible to self-oscillate
+    // Warm 2-pole muffler lowpass keeps energy in rich 45-1050 Hz real-exhaust band (zero EV whine)
+    const mufHz = 165 + thr * 460 + rpmNorm * 520 + this.bark * 115;
+    const mufA = Math.min(0.35, (2 * Math.PI * mufHz) / sampleRate);
+    // Firing-rate-adaptive decay so individual piston blasts stay crisp and never pile up into DC rail at high RPM
+    const pTau = Math.max(0.0009, Math.min(0.011, 0.34 / fireHz));
+    const puffTau = Math.max(0.0014, Math.min(0.015, 0.48 / fireHz));
+    const pDecay = Math.exp(-1 / (sampleRate * pTau));
+    const puffDecay = Math.exp(-1 / (sampleRate * puffTau));
+    const mechDecay = Math.exp(-1 / (sampleRate * 0.0022));
+    const dcA = Math.min(0.04, (2 * Math.PI * Math.max(18, fireHz * 0.22)) / sampleRate);
+    const cylScale = Math.sqrt(6 / Math.max(4, this.cyl));
     for (let i = 0; i < out.length; i++) {
       this.crank += dCrank;
       if (this.crank >= PI4) { this.crank -= PI4; this.nextFireIdx = 0; }
       while (this.nextFireIdx < this.angles.length && this.crank >= this.angles[this.nextFireIdx]) {
-        // Real 4-stroke piston combustion explosion + diesel compression clatter
-        const varAmp = 0.80 + this.rand() * 0.28;
-        this.pulse += (0.78 + thr * 0.72) * varAmp;
-        this.clack += (0.68 + thr * 0.82) * varAmp;
-        this.noiseEnv += (0.48 + thr * 0.78) * varAmp;
+        const cv = this.cylVar[this.nextFireIdx] || 1.0;
+        const jit = 0.86 + this.rand() * 0.24;
+        const hit = (0.76 + thr * 0.82) * cv * jit * cylScale;
+        this.pulse += hit;
+        this.puffEnv += (0.55 + thr * 0.90) * cv * jit * cylScale;
+        this.mechEnv += (0.34 + thr * 0.42) * jit * cylScale;
         this.nextFireIdx++;
       }
-      this.pulse *= decay;
-      this.clack *= 0.89;
-      this.noiseEnv *= nDecay;
-      const rawComb = this.pulse * 0.86 + this.rand() * this.noiseEnv * 0.48;
-      // Resonant engine block & exhaust manifold chamber
-      this.lp1 += cutoff * (rawComb - this.lp1);
-      this.lp2 += cutoff * 0.72 * (this.lp1 - this.lp2);
-      // Compression-ignition knock transient
-      this.bpClack += 0.30 * ((this.clack * (0.6 + 0.4 * this.rand())) - this.bpClack);
-      const knock = this.clack - this.bpClack;
-      // Exhaust tailpipe waveguide resonance delay line
-      const rIdx = (this.dIdx - this.delayLen + 2048) & 2047;
-      const pipe = this.delay[rIdx];
-      const sat = Math.tanh((this.lp2 * 1.3 + knock * 0.28 + pipe * 0.48) * (2.4 + thr * 1.8));
-      this.delay[this.dIdx] = sat;
-      this.dIdx = (this.dIdx + 1) & 2047;
+      this.pulse *= pDecay;
+      this.puffEnv *= puffDecay;
+      this.mechEnv *= mechDecay;
+      // Remove DC bias BEFORE saturation so combustion stays bipolar AC pressure wave at 800-8000 RPM!
+      this.pDc += dcA * (this.pulse - this.pDc);
+      const acPulse = this.pulse - this.pDc;
+      // 4-stroke crank-rotation sub-thump (gives authentic chesty idle chug & mid-RPM growl)
+      const subChug = (Math.sin(this.crank) * 0.26 + Math.sin(this.crank * 0.5) * 0.20 + Math.sin(this.crank * 2.0) * 0.14) * (0.55 + thr * 0.45);
+      // Warm low-passed exhaust gas puff + soft mechanical iron knock
+      const rnd = this.rand();
+      this.nLp += 0.16 * (rnd - this.nLp);
+      const puff = this.nLp * this.puffEnv * 1.1;
+      this.mLp += 0.20 * (rnd * this.mechEnv - this.mLp);
+      // Excite damped exhaust chamber (spring-mass low-mid resonator)
+      const drive = acPulse * 1.55 + puff * 0.85 + subChug;
+      this.resV += (drive - this.resX) * w2 - this.resV * (2 * damp * w);
+      this.resX += this.resV;
+      // Warm asymmetric muffler saturation + 2-pole lowpass (kills any high-frequency hiss/whine)
+      const raw = this.resX * 1.10 + acPulse * 0.55 + puff * 0.55 + this.mLp * 0.35;
+      const sat = Math.tanh((raw + 0.08 * raw * raw) * (1.35 + thr * 0.95));
+      this.muf1 += mufA * (sat - this.muf1);
+      this.muf2 += mufA * (this.muf1 - this.muf2);
       // DC block + safe limiter
-      this.hp = 0.995 * (this.hp + sat - this.lastOut);
-      this.lastOut = sat;
-      const sOut = this.hp * gain;
-      out[i] = sOut > 0.95 ? 0.95 : (sOut < -0.95 ? -0.95 : sOut);
+      this.hp = 0.996 * (this.hp + this.muf2 - this.lastOut);
+      this.lastOut = this.muf2;
+      const sOut = this.hp * gain * 1.25;
+      out[i] = sOut > 0.92 ? 0.92 : (sOut < -0.92 ? -0.92 : sOut);
     }
     return true;
   }
@@ -4546,11 +4770,11 @@ function initAudio() {
   if (audio) return;
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
   const o1 = ctx.createOscillator(); o1.type = 'sawtooth';
-  const o2 = ctx.createOscillator(); o2.type = 'square';
-  const g2 = ctx.createGain(); g2.gain.value = 0.35;
-  const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 800; f.Q.value = 2.2;
+  const o2 = ctx.createOscillator(); o2.type = 'triangle';
+  const g2 = ctx.createGain(); g2.gain.value = 0.45;
+  const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 260; f.Q.value = 1.2;
   const g = ctx.createGain(); g.gain.value = 0;
-  // Turbo spool whistle
+  // Turbo spool node kept muted (no EV whine)
   const tb = ctx.createOscillator(); tb.type = 'sine';
   const tbg = ctx.createGain(); tbg.gain.value = 0;
   // Wind + tire noise
@@ -4563,19 +4787,19 @@ function initAudio() {
   const sr = ctx.createOscillator(); sr.type = 'sawtooth';
   const srf = ctx.createBiquadFilter(); srf.type = 'lowpass'; srf.frequency.value = 1350;
   const srg = ctx.createGain(); srg.gain.value = 0;
-  // WaveShaper exhaust saturator + sub-bass cylinder pulse (fallback while worklet loads)
+  // WaveShaper exhaust saturator + sub-bass cylinder pulse (warm low-passed fallback while worklet loads)
   const ws = ctx.createWaveShaper();
   const curve = new Float32Array(256);
   for (let i = 0; i < 256; i++) { const x = (i * 2) / 256 - 1; curve[i] = Math.tanh(x * 2.4); }
   ws.curve = curve;
-  const oSub = ctx.createOscillator(); oSub.type = 'sine';
-  const gSub = ctx.createGain(); gSub.gain.value = 0.55;
+  const oSub = ctx.createOscillator(); oSub.type = 'triangle';
+  const gSub = ctx.createGain(); gSub.gain.value = 0.65;
   o1.connect(ws); o2.connect(g2); g2.connect(ws); oSub.connect(gSub); gSub.connect(ws);
   ws.connect(f); f.connect(g); g.connect(ctx.destination);
   tb.connect(tbg); tbg.connect(ctx.destination);
   ns.connect(nf); nf.connect(ng); ng.connect(ctx.destination);
   sr.connect(srf); srf.connect(srg); srg.connect(ctx.destination);
-  // Pre-baked backfire noise buffer + reusable audio filter/gain nodes (zero per-shot allocations)
+  // Pre-baked backfire & crash noise buffers + reusable audio nodes (zero per-event allocations)
   const bfLen = Math.floor(ctx.sampleRate * 0.12);
   const bfBuf = ctx.createBuffer(1, bfLen, ctx.sampleRate), bfd = bfBuf.getChannelData(0);
   for (let i = 0; i < bfLen; i++) bfd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bfLen * 0.3));
@@ -4583,8 +4807,15 @@ function initAudio() {
   const bfFilter = ctx.createBiquadFilter(); bfFilter.type = 'bandpass'; bfFilter.frequency.value = 950; bfFilter.Q.value = 0.9;
   const bfNg = ctx.createGain(); bfNg.gain.value = 0;
   bfFilter.connect(bfNg); bfNg.connect(ctx.destination);
+  const crLen = Math.floor(ctx.sampleRate * 0.28);
+  const crBuf = ctx.createBuffer(1, crLen, ctx.sampleRate), crd = crBuf.getChannelData(0);
+  for (let i = 0; i < crLen; i++) crd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (crLen * 0.32));
+  const crOg = ctx.createGain(); crOg.gain.value = 0; crOg.connect(ctx.destination);
+  const crFilter = ctx.createBiquadFilter(); crFilter.type = 'lowpass'; crFilter.frequency.value = 620; crFilter.Q.value = 1.1;
+  const crNg = ctx.createGain(); crNg.gain.value = 0;
+  crFilter.connect(crNg); crNg.connect(ctx.destination);
   o1.start(); o2.start(); oSub.start(); tb.start(); ns.start(); sr.start();
-  audio = { ctx, o1, o2, oSub, g2, f, g, tb, tbg, nf, ng, sr, srg, bfBuf, bfOg, bfFilter, bfNg, pistonNode: null };
+  audio = { ctx, o1, o2, oSub, g2, f, g, tb, tbg, nf, ng, sr, srg, bfBuf, bfOg, bfFilter, bfNg, crBuf, crOg, crFilter, crNg, pistonNode: null };
   if (ctx.audioWorklet) {
     const blobUrl = URL.createObjectURL(new Blob([PISTON_WORKLET_CODE], { type: 'application/javascript' }));
     ctx.audioWorklet.addModule(blobUrl).then(() => {
@@ -4601,20 +4832,21 @@ function updateAudio() {
   if (!audio) return;
   const S = CAR_SOUNDS[carIdx] || CAR_SOUNDS[0];
   const t = audio.ctx.currentTime;
-  const idleRpm = car.rpm + (car.throttle < 0.05 && Math.abs(car.vF) < 1.0 ? Math.sin(simTime * 5.2) * 18 : 0);
-  const freq = (idleRpm / 60 * 2) * CAR_SPECS[carIdx].pitch;
+  const isIdle = car.throttle < 0.05 && Math.abs(car.vF) < 1.2;
+  const idleRpm = car.rpm + (isIdle ? (Math.sin(simTime * 4.8) * 24 + Math.sin(simTime * 11.3) * 11) : 0);
+  const freq = (idleRpm / 60 * 0.9) * CAR_SPECS[carIdx].pitch;
   const isMute = muted || paused || !started;
   if (audio.pistonNode) {
     audio.g.gain.setTargetAtTime(0, t, 0.04);
     audio.pistonNode.parameters.get('rpm').setTargetAtTime(idleRpm, t, 0.03);
     audio.pistonNode.parameters.get('throttle').setTargetAtTime(car.throttle, t, 0.04);
-    audio.pistonNode.parameters.get('gain').setTargetAtTime(isMute ? 0 : (0.62 + car.throttle * 0.35), t, 0.05);
+    audio.pistonNode.parameters.get('gain').setTargetAtTime(isMute ? 0 : (0.64 + car.throttle * 0.34), t, 0.05);
   } else {
     audio.o1.frequency.setTargetAtTime(freq, t, 0.04);
-    audio.o2.frequency.setTargetAtTime(freq * S.mult, t, 0.04);
-    if (audio.oSub) audio.oSub.frequency.setTargetAtTime(freq * 0.5, t, 0.04);
-    audio.f.frequency.setTargetAtTime(S.fBase + idleRpm * S.fScale + car.throttle * 550, t, 0.05);
-    audio.g.gain.setTargetAtTime(isMute ? 0 : 0.055 + car.throttle * 0.055, t, 0.08);
+    audio.o2.frequency.setTargetAtTime(freq * 0.5, t, 0.04);
+    if (audio.oSub) audio.oSub.frequency.setTargetAtTime(freq * 0.25, t, 0.04);
+    audio.f.frequency.setTargetAtTime(160 + idleRpm * 0.09 + car.throttle * 280, t, 0.05);
+    audio.g.gain.setTargetAtTime(isMute ? 0 : 0.075 + car.throttle * 0.065, t, 0.08);
   }
   // Mute pure-sine high-frequency whistle (removed EV motor whine)
   audio.tbg.gain.setTargetAtTime(0, t, 0.04);
@@ -5350,7 +5582,7 @@ function loopStep() {
       const gx = car.x, gz = car.z;
       for (let i = 0; i < treeChunkMeshes.length; i++) {
         const tm = treeChunkMeshes[i];
-        tm.visible = ((tm.userData.cx - gx) ** 2 + (tm.userData.cz - gz) ** 2) < 160000;
+        tm.visible = ((tm.userData.cx - gx) ** 2 + (tm.userData.cz - gz) ** 2) < 129600;
       }
       for (let i = 0; i < plantChunkMeshes.length; i++) {
         const pm = plantChunkMeshes[i];
