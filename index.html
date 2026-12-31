@@ -3113,17 +3113,12 @@ function interactTraffic(dt) {
       continue;
     }
     const rel = Math.hypot(car.vx - tfx * t.speed, car.vz - tfz * t.speed);
-    if (!t.nm && Math.abs(clx) < 4.2 && Math.abs(clz) < 3.2 && rel > 10) {
-      playPassWhoosh(rel);
-      if (speed > 22 && rel > 8 && Math.abs(clx) < 3.4 && Math.abs(clz) < 2.6) {
-        t.nm = true;
-        const pts = Math.round((120 + rel * 5) * combo);
-        score += pts;
-        popup(`NEAR MISS +${pts}`, combo >= 5 ? '#ffd23f' : '#7dd3fc');
-        combo = Math.min(10, combo + 1); comboTimer = 5;
-      } else {
-        t.nm = true;
-      }
+    if (!t.nm && speed > 22 && rel > 8 && Math.abs(clx) < 3.4 && Math.abs(clz) < 2.6) {
+      t.nm = true;
+      const pts = Math.round((120 + rel * 5) * combo);
+      score += pts;
+      popup(`NEAR MISS +${pts}`, combo >= 5 ? '#ffd23f' : '#7dd3fc');
+      combo = Math.min(10, combo + 1); comboTimer = 5;
     }
   }
 }
@@ -4305,28 +4300,6 @@ const CAR_SOUNDS = [
   { cyl: 8,  cross: 1, pipeMs: 6.4, bark: 0.60, t1: 'sawtooth', t2: 'square',   mult: 1.0,  g2: 0.40, q: 2.2, fBase: 250, fScale: 0.22, tb: 0.015 }, // BMW X5 M SUV V8
   { cyl: 8,  cross: 1, pipeMs: 6.0, bark: 0.66, t1: 'sawtooth', t2: 'sawtooth', mult: 1.5,  g2: 0.34, q: 2.8, fBase: 290, fScale: 0.25, tb: 0.018 }, // Lamborghini Urus SUV V8
 ];
-let lastWhoosh = 0;
-function playPassWhoosh(relSpeed) {
-  if (!audio || muted || paused || !started) return;
-  const now = performance.now();
-  if (now - lastWhoosh < 240) return;
-  lastWhoosh = now;
-  const ctx = audio.ctx, t = ctx.currentTime;
-  const ns = ctx.createBufferSource();
-  ns.buffer = audio.windBuf;
-  audio.whooshFilter.frequency.cancelScheduledValues(t);
-  audio.whooshFilter.frequency.setValueAtTime(220, t);
-  audio.whooshFilter.frequency.exponentialRampToValueAtTime(Math.min(1600, 680 + relSpeed * 18), t + 0.14);
-  audio.whooshFilter.frequency.exponentialRampToValueAtTime(170, t + 0.38);
-  const peak = clamp(relSpeed / 18, 0.65, 1.85);
-  audio.whooshGain.gain.cancelScheduledValues(t);
-  audio.whooshGain.gain.setValueAtTime(0.001, t);
-  audio.whooshGain.gain.linearRampToValueAtTime(peak, t + 0.11);
-  audio.whooshGain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-  ns.connect(audio.whooshFilter);
-  ns.start(t, Math.random() * 1.1, 0.44);
-}
-
 let lastBackfire = 0;
 function playBackfire() {
   if (!audio || muted || paused || !started) return;
@@ -4512,12 +4485,8 @@ function initAudio() {
   const bfFilter = ctx.createBiquadFilter(); bfFilter.type = 'bandpass'; bfFilter.frequency.value = 950; bfFilter.Q.value = 0.9;
   const bfNg = ctx.createGain(); bfNg.gain.value = 0;
   bfFilter.connect(bfNg); bfNg.connect(ctx.destination);
-  // Reusable Doppler wind pass-by filter + gain (zero per-pass allocations)
-  const whooshFilter = ctx.createBiquadFilter(); whooshFilter.type = 'bandpass'; whooshFilter.frequency.value = 450; whooshFilter.Q.value = 0.85;
-  const whooshGain = ctx.createGain(); whooshGain.gain.value = 0;
-  whooshFilter.connect(whooshGain); whooshGain.connect(ctx.destination);
   o1.start(); o2.start(); oSub.start(); tb.start(); ns.start(); sr.start();
-  audio = { ctx, o1, o2, oSub, g2, f, g, tb, tbg, nf, ng, sr, srg, bfBuf, bfOg, bfFilter, bfNg, windBuf: buf, whooshFilter, whooshGain, pistonNode: null };
+  audio = { ctx, o1, o2, oSub, g2, f, g, tb, tbg, nf, ng, sr, srg, bfBuf, bfOg, bfFilter, bfNg, pistonNode: null };
   if (ctx.audioWorklet) {
     const blobUrl = URL.createObjectURL(new Blob([PISTON_WORKLET_CODE], { type: 'application/javascript' }));
     ctx.audioWorklet.addModule(blobUrl).then(() => {
