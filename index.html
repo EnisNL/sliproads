@@ -1054,12 +1054,8 @@ function makeRoadTextures() {
   return { map: mk(cv, true), rough: mk(rv, false), normal: mk(nv, false) };
 }
 
-const RIPPLE_N = 8;
-const rippleUniforms = Array.from({ length: RIPPLE_N }, () => new THREE.Vector4(0, 0, 1, 0));
-const rippleDirUniforms = Array.from({ length: RIPPLE_N }, () => new THREE.Vector2(0, 1));
-
 const lamps = [];
-let lampHeadMat, chevronMat, roadMat = null, puddleWaterMat = null;
+let lampHeadMat, chevronMat, roadMat = null;
 function buildRoadMesh() {
   const tex = makeRoadTextures();
   roadMat = new THREE.MeshPhysicalMaterial({
@@ -1067,31 +1063,6 @@ function buildRoadMesh() {
     roughness: 0.78, metalness: 0.16, clearcoat: 0.72, clearcoatRoughness: 0.08, envMapIntensity: 2.6,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
-  roadMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uRipples = { value: rippleUniforms };
-    shader.uniforms.uRippleDirs = { value: rippleDirUniforms };
-    shader.vertexShader = 'varying vec3 vRoadWPos;\n' +
-      shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = 'uniform vec4 uRipples[8];\nuniform vec2 uRippleDirs[8];\nvarying vec3 vRoadWPos;\n' +
-      shader.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        for (int i = 0; i < 8; i++) {
-          vec4 rp = uRipples[i];
-          if (rp.w > 0.5) {
-            vec2 dVec = vRoadWPos.xz - rp.xy;
-            vec2 fwd = uRippleDirs[i];
-            vec2 perp = vec2(-fwd.y, fwd.x);
-            float along = abs(dot(dVec, fwd));
-            float across = abs(dot(dVec, perp));
-            float lineD = along * 1.9 + across * 0.22;
-            if (lineD < 3.4) {
-              float wavePos = 0.18 + rp.z * 4.2;
-              float env = exp(-pow((lineD - wavePos) * 4.0, 2.0)) * (1.0 - rp.z / 0.65);
-              float wave = sin((lineD - wavePos) * 16.0) * env;
-              normal = normalize(normal + (viewMatrix * vec4(fwd.x, 0.0, fwd.y, 0.0)).xyz * wave * 0.65);
-            }
-          }
-        }`);
-  };
   envMats.push(roadMat);
 
   // Split road & guardrails into 48 frustum-culled chunks with 3D cross-road camber & surface displacement
@@ -2905,9 +2876,9 @@ sprayMesh.frustumCulled = false;
 scene.add(sprayMesh);
 
 // =====================================================================================
-// SMALL WATER DROPLET SPLASH POOL FOR TIRE PUDDLES (zero GC, ballistic gravity)
+// MINI RAIN MICRO-DROPLETS SPRAYING FROM TIRES (zero GC, 1 draw call, ballistic gravity)
 // =====================================================================================
-const SPLASH_N = 180;
+const SPLASH_N = 320;
 const splashPos = new Float32Array(SPLASH_N * 3);
 const splashMeta = new Float32Array(SPLASH_N * 2); // x: size, y: alpha
 const splashGeo = new THREE.BufferGeometry();
@@ -2915,13 +2886,13 @@ splashGeo.setAttribute('position', new THREE.BufferAttribute(splashPos, 3));
 splashGeo.setAttribute('aMeta', new THREE.BufferAttribute(splashMeta, 2));
 const splashMat = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false,
-  uniforms: { uPR: { value: renderer.getPixelRatio() }, uCol: { value: new THREE.Color(0.84, 0.94, 1.0) } },
+  uniforms: { uPR: { value: renderer.getPixelRatio() }, uCol: { value: new THREE.Color(0.86, 0.94, 1.0) } },
   vertexShader: /* glsl */`
     attribute vec2 aMeta; uniform float uPR; varying float vA;
     void main() {
       vA = aMeta.y;
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      gl_PointSize = clamp(aMeta.x * 380.0 * uPR / max(-mv.z, 1.0), 1.5, 22.0);
+      gl_PointSize = clamp(aMeta.x * 260.0 * uPR / max(-mv.z, 1.0), 1.0, 5.5);
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: /* glsl */`
@@ -2931,27 +2902,29 @@ const splashMat = new THREE.ShaderMaterial({
       vec2 d = gl_PointCoord - 0.5;
       float r2 = dot(d, d) * 4.0;
       if (r2 > 1.0) discard;
-      float drop = smoothstep(1.0, 0.15, r2);
-      gl_FragColor = vec4(uCol, drop * vA * 0.82);
+      float drop = smoothstep(1.0, 0.2, r2);
+      gl_FragColor = vec4(uCol, drop * vA * 0.78);
     }`,
 });
 const splashMesh = new THREE.Points(splashGeo, splashMat);
 splashMesh.frustumCulled = false;
 scene.add(splashMesh);
-const splashParts = Array.from({ length: SPLASH_N }, () => ({ x: 0, y: -9999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 0.45, sz: 0.18 }));
+const splashParts = Array.from({ length: SPLASH_N }, () => ({ x: 0, y: -9999, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 0.4, sz: 0.06 }));
 let splashHead = 0;
 function emitSplash(x, y, z, vx, vy, vz) {
   const s = splashParts[splashHead];
   s.x = x; s.y = y; s.z = z; s.vx = vx; s.vy = vy; s.vz = vz;
-  s.max = 0.28 + Math.random() * 0.24; s.life = s.max;
-  s.sz = 0.14 + Math.random() * 0.16;
+  s.max = 0.24 + Math.random() * 0.26; s.life = s.max;
+  s.sz = 0.045 + Math.random() * 0.055;
   splashHead = (splashHead + 1) % SPLASH_N;
 }
 function updateSplash(dt) {
+  const drag = Math.exp(-1.8 * dt);
   for (let i = 0; i < SPLASH_N; i++) {
     const s = splashParts[i], k = i * 3, m = i * 2;
     if (s.life > 0) {
       s.life -= dt;
+      s.vx *= drag; s.vz *= drag;
       s.vy -= 9.8 * dt;
       s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
       splashPos[k] = s.x; splashPos[k + 1] = s.y; splashPos[k + 2] = s.z;
@@ -3018,24 +2991,7 @@ function emitSkid(x, y, z, heading, pitch, roll, lenScale) {
   skidDirty = true;
 }
 
-// =====================================================================================
-// LINEAR TIRE-WAKE WAVES ON WET ROAD (zero GC)
-// =====================================================================================
-let rippleHead = 0, puddleSplashAcc = 0, puddleWaveCool = 0;
-function emitRipple(x, y, z, fx, fz) {
-  rippleUniforms[rippleHead].set(x, z, 0.0, 1.0);
-  rippleDirUniforms[rippleHead].set(fx || 0, fz || 1);
-  rippleHead = (rippleHead + 1) % RIPPLE_N;
-}
-function updateRipples(dt) {
-  for (let i = 0; i < RIPPLE_N; i++) {
-    const rp = rippleUniforms[i];
-    if (rp.w > 0.5) {
-      rp.z += dt;
-      if (rp.z >= 0.65) rp.w = 0.0;
-    }
-  }
-}
+let tireRainAcc = 0;
 
 // =====================================================================================
 // GAME STATE, TRAFFIC, PHYSICS
@@ -3673,21 +3629,24 @@ function updatePlayer(dt) {
   }
   car.boost = lerp(car.boost, thrN ? clamp((car.rpm - 2200) / 5200, 0, 1) : 0, 1 - Math.exp(-dt * 6));
 
-  // Linear tire-wake water wave ripples & micro-spray on wet road
-  puddleWaveCool = Math.max(0, puddleWaveCool - dt);
-  if (onRoad && sp > 5.0) {
-    if (puddleWaveCool <= 0) {
-      puddleWaveCool = 0.09;
-      for (const sx of [-0.90, 0.90]) {
-        emitRipple(car.x - fX * 1.35 + rX * sx, car.y + 0.04, car.z - fZ * 1.35 + rZ * sx, fX, fZ);
-      }
-    }
-    puddleSplashAcc += sp * dt * 0.45;
-    if (puddleSplashAcc >= 1) {
-      puddleSplashAcc = 0;
+  // Mini rain micro-droplets kicking off all 4 wet tires at speed
+  if (onRoad && sp > 3.0) {
+    tireRainAcc = Math.min(12, tireRainAcc + sp * dt * 2.2);
+    while (tireRainAcc >= 1) {
+      tireRainAcc -= 1;
+      const isRear = Math.random() < 0.72;
+      const az = isRear ? -1.42 : 1.32;
       const sx = Math.random() < 0.5 ? -0.90 : 0.90;
-      const tx = car.x - fX * 1.35 + rX * sx, tz = car.z - fZ * 1.35 + rZ * sx;
-      emitSplash(tx, car.y + 0.14, tz, car.vx * 0.2 + rX * sx * 1.4, 1.2 + Math.random() * 1.1, car.vz * 0.2 + rZ * sx * 1.4);
+      const tx = car.x + fX * az + rX * sx + (Math.random() - 0.5) * 0.24;
+      const tz = car.z + fZ * az + rZ * sx + (Math.random() - 0.5) * 0.24;
+      const back = -(1.4 + sp * 0.14) * (0.7 + Math.random() * 0.6);
+      const out = sx * (0.55 + Math.random() * 1.15);
+      emitSplash(
+        tx, car.y + 0.10 + Math.random() * 0.14, tz,
+        car.vx * 0.18 + fX * back + rX * out,
+        0.95 + Math.min(2.6, sp * 0.048) + Math.random() * 0.95,
+        car.vz * 0.18 + fZ * back + rZ * out
+      );
     }
   }
 
@@ -5317,7 +5276,6 @@ function loopStep() {
     updateCamera(dt);
     updateSpray(dt);
     updateSplash(dt);
-    updateRipples(dt);
     if ((frameIdx & 3) === 0) {
       updateLamps();
       const gx = car.x, gz = car.z;
