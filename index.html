@@ -4450,13 +4450,14 @@ class PistonEngineProcessor extends AudioWorkletProcessor {
     const PI4 = Math.PI * 4;
     this.angles = [];
     if (this.cyl === 8 && this.cross) {
-      // Cross-plane V8 uneven firing cadence (90/180/90/180 deg) for authentic V8 chop
-      const deg = [0, 90, 270, 360, 450, 540, 630, 720];
+      // Cross-plane V8 uneven firing cadence (all angles strictly < 720 deg) for authentic V8 chop
+      const deg = [0, 85, 255, 345, 435, 525, 610, 695];
       for (let i = 0; i < 8; i++) this.angles.push((deg[i] / 720) * PI4);
     } else {
       for (let i = 0; i < this.cyl; i++) this.angles.push((i / this.cyl) * PI4);
     }
     this.nextFireIdx = 0;
+    while (this.nextFireIdx < this.angles.length && this.crank > this.angles[this.nextFireIdx]) this.nextFireIdx++;
   }
   rand() {
     this.seed = (this.seed * 1664525 + 1013904223) >>> 0;
@@ -4472,41 +4473,41 @@ class PistonEngineProcessor extends AudioWorkletProcessor {
     const PI4 = Math.PI * 4;
     const dCrank = (rpm / 60) * Math.PI * 2 / sampleRate;
     const rpmNorm = Math.min(1, Math.max(0, (rpm - 800) / 7000));
-    const cutoff = 0.08 + this.bark * 0.16 + thr * 0.16 + rpmNorm * 0.20;
-    const decay = 0.982 - rpmNorm * 0.015;
-    const nDecay = 0.974 - rpmNorm * 0.012;
+    const cutoff = 0.06 + this.bark * 0.14 + thr * 0.16 + rpmNorm * 0.18;
+    const decay = 0.985 - rpmNorm * 0.014;
+    const nDecay = 0.976 - rpmNorm * 0.012;
     for (let i = 0; i < out.length; i++) {
-      const prevC = this.crank;
       this.crank += dCrank;
       if (this.crank >= PI4) { this.crank -= PI4; this.nextFireIdx = 0; }
-      while (this.nextFireIdx < this.angles.length && this.crank >= this.angles[this.nextFireIdx] && prevC <= this.angles[this.nextFireIdx]) {
-        // High-compression diesel piston explosion + sharp metallic knock!
-        const varAmp = 0.78 + this.rand() * 0.32;
-        this.pulse += (0.82 + thr * 0.75) * varAmp;
-        this.clack += (0.85 + thr * 0.95) * varAmp;
-        this.noiseEnv += (0.55 + thr * 0.85) * varAmp;
+      while (this.nextFireIdx < this.angles.length && this.crank >= this.angles[this.nextFireIdx]) {
+        // Real 4-stroke piston combustion explosion + diesel compression clatter
+        const varAmp = 0.80 + this.rand() * 0.28;
+        this.pulse += (0.78 + thr * 0.72) * varAmp;
+        this.clack += (0.68 + thr * 0.82) * varAmp;
+        this.noiseEnv += (0.48 + thr * 0.78) * varAmp;
         this.nextFireIdx++;
       }
       this.pulse *= decay;
-      this.clack *= 0.885;
+      this.clack *= 0.89;
       this.noiseEnv *= nDecay;
-      const rawComb = this.pulse * 0.85 + this.rand() * this.noiseEnv * 0.55;
-      // Resonant diesel block & exhaust manifold chamber
+      const rawComb = this.pulse * 0.86 + this.rand() * this.noiseEnv * 0.48;
+      // Resonant engine block & exhaust manifold chamber
       this.lp1 += cutoff * (rawComb - this.lp1);
       this.lp2 += cutoff * 0.72 * (this.lp1 - this.lp2);
-      // Sharp compression-ignition diesel clatter knock
-      this.bpClack += 0.34 * ((this.clack * (0.6 + 0.4 * this.rand())) - this.bpClack);
+      // Compression-ignition knock transient
+      this.bpClack += 0.30 * ((this.clack * (0.6 + 0.4 * this.rand())) - this.bpClack);
       const knock = this.clack - this.bpClack;
-      // Straight-pipe tailpipe waveguide resonance delay line
+      // Exhaust tailpipe waveguide resonance delay line
       const rIdx = (this.dIdx - this.delayLen + 2048) & 2047;
       const pipe = this.delay[rIdx];
-      const sat = Math.tanh((this.lp2 * 1.35 + knock * 0.42 + pipe * 0.56) * (2.6 + thr * 2.0));
+      const sat = Math.tanh((this.lp2 * 1.3 + knock * 0.28 + pipe * 0.48) * (2.4 + thr * 1.8));
       this.delay[this.dIdx] = sat;
       this.dIdx = (this.dIdx + 1) & 2047;
-      // DC block + output
+      // DC block + safe limiter
       this.hp = 0.995 * (this.hp + sat - this.lastOut);
       this.lastOut = sat;
-      out[i] = this.hp * gain;
+      const sOut = this.hp * gain;
+      out[i] = sOut > 0.95 ? 0.95 : (sOut < -0.95 ? -0.95 : sOut);
     }
     return true;
   }
@@ -4573,22 +4574,24 @@ function initAudio() {
 function updateAudio() {
   if (!audio) return;
   const S = CAR_SOUNDS[carIdx] || CAR_SOUNDS[0];
-  const t = audio.ctx.currentTime, freq = (car.rpm / 60 * 2) * CAR_SPECS[carIdx].pitch;
+  const t = audio.ctx.currentTime;
+  const idleRpm = car.rpm + (car.throttle < 0.05 && Math.abs(car.vF) < 1.0 ? Math.sin(simTime * 5.2) * 18 : 0);
+  const freq = (idleRpm / 60 * 2) * CAR_SPECS[carIdx].pitch;
   const isMute = muted || paused || !started;
   if (audio.pistonNode) {
     audio.g.gain.setTargetAtTime(0, t, 0.04);
-    audio.pistonNode.parameters.get('rpm').setTargetAtTime(car.rpm, t, 0.03);
+    audio.pistonNode.parameters.get('rpm').setTargetAtTime(idleRpm, t, 0.03);
     audio.pistonNode.parameters.get('throttle').setTargetAtTime(car.throttle, t, 0.04);
-    audio.pistonNode.parameters.get('gain').setTargetAtTime(isMute ? 0 : (0.38 + car.throttle * 0.32), t, 0.05);
+    audio.pistonNode.parameters.get('gain').setTargetAtTime(isMute ? 0 : (0.62 + car.throttle * 0.35), t, 0.05);
   } else {
     audio.o1.frequency.setTargetAtTime(freq, t, 0.04);
     audio.o2.frequency.setTargetAtTime(freq * S.mult, t, 0.04);
     if (audio.oSub) audio.oSub.frequency.setTargetAtTime(freq * 0.5, t, 0.04);
-    audio.f.frequency.setTargetAtTime(S.fBase + car.rpm * S.fScale + car.throttle * 550, t, 0.05);
-    audio.g.gain.setTargetAtTime(isMute ? 0 : 0.036 + car.throttle * 0.05, t, 0.08);
+    audio.f.frequency.setTargetAtTime(S.fBase + idleRpm * S.fScale + car.throttle * 550, t, 0.05);
+    audio.g.gain.setTargetAtTime(isMute ? 0 : 0.055 + car.throttle * 0.055, t, 0.08);
   }
-  audio.tb.frequency.setTargetAtTime(1400 + car.boost * 2400, t, 0.06);
-  audio.tbg.gain.setTargetAtTime(isMute ? 0 : car.boost * S.tb, t, 0.08);
+  // Mute pure-sine high-frequency whistle (removed EV motor whine)
+  audio.tbg.gain.setTargetAtTime(0, t, 0.04);
   const speed = Math.hypot(car.vx, car.vz), slip = Math.abs(car.vR);
   audio.nf.frequency.setTargetAtTime(slip > 3 ? 1150 : 480, t, 0.08);
   audio.ng.gain.setTargetAtTime(isMute ? 0 : Math.min(0.14, speed * speed * 0.00003 + (slip > 3 ? 0.06 : 0)), t, 0.12);
