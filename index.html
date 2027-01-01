@@ -1895,7 +1895,7 @@ function buildTrees() {
     roughness: 0.88, metalness: 0.0, envMapIntensity: 0.0,
   });
 
-  // Dense overarching multi-species tree tunnel surrounding the ENTIRE road (~89% side occlusion, leaning inward over road)
+  // Huge towering multi-species forest: arched roadside canopy + whole forest blanketing the mountains & valleys
   const CHUNKS = 16, CSZ = SIZE / CHUNKS;
   const oakBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
   const spruceBuckets = Array.from({ length: CHUNKS * CHUNKS }, () => []);
@@ -1907,76 +1907,92 @@ function buildTrees() {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qTilt = new THREE.Quaternion(), qSpin = new THREE.Quaternion(), qFlat = new THREE.Quaternion();
   const sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), xAxis = new THREE.Vector3(1, 0, 0);
 
-  const tryPlaceTree = (i, side, off, jitterAmt, leanMin, leanMax, scaleMin, scaleMax, denseChance = 1.0, addCollider = true) => {
-    if (denseChance < 1.0 && Math.random() > denseChance) return;
-    const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * jitterAmt;
-    const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * jitterAmt;
+  const placeTreeAt = (x, z, inX, inZ, lean, scaleMin, scaleMax, addAo, addCollider, mtnBias = false) => {
     if (Math.abs(x) > HALF - 40 || Math.abs(z) > HALF - 40) return;
     const nr = nearestAnyRoad(x, z, 1);
-    if (nr && nr.d < nr.w / 2 + 3.0) return;
+    if (nr && nr.d < nr.w / 2 + 3.6) return;
     if (nr && !nr.isBranch && Math.abs(nr.i - BRIDGE_I) < BRIDGE_HALF + 3 && nr.d < nr.w / 2 + 16) return;
     const h = sampleTerrain(x, z);
-    if (h < WATER + 1.5) return;
+    if (h < WATER + 1.8) return;
     const slope = (Math.abs(sampleTerrain(x + 3, z) - sampleTerrain(x - 3, z)) + Math.abs(sampleTerrain(x, z + 3) - sampleTerrain(x, z - 3))) / 6;
-    if (slope > 0.94 || h > RY[i] + 340) return;
+    if (slope > 1.15) return;
     const s = scaleMin + Math.random() * (scaleMax - scaleMin);
-    const inX = -NX[i] * side, inZ = -NZ[i] * side;
-    const lean = leanMin + Math.random() * (leanMax - leanMin);
     q.setFromAxisAngle(up, Math.atan2(inX, inZ));
     qTilt.setFromAxisAngle(xAxis, lean);
     qSpin.setFromAxisAngle(up, Math.random() * Math.PI * 2);
     q.multiply(qTilt).multiply(qSpin);
-    m4.compose(p.set(x, h - 0.45, z), q, sc.set(s, s * (1.02 + Math.random() * 0.36), s));
+    m4.compose(p.set(x, h - 0.65, z), q, sc.set(s, s * (1.05 + Math.random() * 0.38), s));
     const cx = clamp(Math.floor((x + HALF) / CSZ), 0, CHUNKS - 1);
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
     const ci = cz * CHUNKS + cx;
     const r = Math.random();
-    if (h < WATER + 16 && r < 0.30) palmBuckets[ci].push(m4.clone());
+    if (h < WATER + 16 && !mtnBias && r < 0.28) palmBuckets[ci].push(m4.clone());
+    else if ((mtnBias || h > WATER + 95) && r < 0.62) spruceBuckets[ci].push(m4.clone());
+    else if ((mtnBias || h > WATER + 95) && r < 0.86) pineBuckets[ci].push(m4.clone());
     else if (r < 0.31) spruceBuckets[ci].push(m4.clone());
-    else if (r < 0.53) sakuraBuckets[ci].push(m4.clone());
-    else if (r < 0.77) oakBuckets[ci].push(m4.clone());
+    else if (r < 0.52) sakuraBuckets[ci].push(m4.clone());
+    else if (r < 0.76) oakBuckets[ci].push(m4.clone());
     else if (r < 0.90) pineBuckets[ci].push(m4.clone());
     else birchBuckets[ci].push(m4.clone());
-    if (off < 55) {
+    if (addAo) {
       qFlat.setFromAxisAngle(up, Math.random() * Math.PI * 2);
       const aoM = new THREE.Matrix4();
-      aoM.compose(p.set(x, h + 0.08, z), qFlat, sc.set(s * 1.25, 1, s * 1.25));
+      aoM.compose(p.set(x, h + 0.08, z), qFlat, sc.set(s * 1.15, 1, s * 1.15));
       treeAoBuckets[ci].push(aoM);
     }
     if (addCollider) {
       const gx = clamp(Math.floor((x + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
       const gz = clamp(Math.floor((z + HALF) / (SIZE / TREE_GRID_N)), 0, TREE_GRID_N - 1);
-      TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 0.45 * s });
+      TREE_GRID[gz * TREE_GRID_N + gx].push({ x, z, r: 0.36 * s });
     }
   };
 
-  // Row 1: Continuous overarching tunnel wall along the entire road (~6m spacing, leaning 12°-19° inward over road!)
-  const step1 = Math.max(1, Math.round(3.6 / SP));
+  const tryPlaceTree = (i, side, off, jitterAmt, leanMin, leanMax, scaleMin, scaleMax, denseChance = 1.0, addCollider = true) => {
+    if (denseChance < 1.0 && Math.random() > denseChance) return;
+    const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * jitterAmt;
+    const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * jitterAmt;
+    const lean = leanMin + Math.random() * (leanMax - leanMin);
+    placeTreeAt(x, z, -NX[i] * side, -NZ[i] * side, lean, scaleMin, scaleMax, off < 55, addCollider, false);
+  };
+
+  // Row 1: Towering overarching roadside trees (~25% fewer than before, WAY bigger scale 1.7-2.65x)
+  const step1 = Math.max(1, Math.round(5.4 / SP));
   for (let i = 0; i < M; i += step1) {
     for (const side of [-1, 1]) {
-      // Leave ~11% rare scenic glimpse openings
-      const glimpse = Math.sin(i * 0.035 + side * 1.7) > 0.88;
+      const glimpse = Math.sin(i * 0.035 + side * 1.7) > 0.85;
       if (glimpse) continue;
-      tryPlaceTree(i, side, ROAD_W / 2 + 3.1 + Math.random() * 2.2, 2.0, 0.21, 0.35, 1.05, 1.70, 1.0, true);
+      tryPlaceTree(i, side, ROAD_W / 2 + 4.0 + Math.random() * 2.8, 2.4, 0.16, 0.28, 1.70, 2.65, 1.0, true);
     }
   }
-  const step2 = Math.max(1, Math.round(4.4 / SP));
+  // Row 2: Staggered towering forest wall behind Row 1
+  const step2 = Math.max(1, Math.round(6.6 / SP));
   for (let i = 1; i < M; i += step2) {
     for (const side of [-1, 1]) {
-      const glimpse = Math.sin(i * 0.035 + side * 1.7) > 0.90;
+      const glimpse = Math.sin(i * 0.035 + side * 1.7) > 0.88;
       if (glimpse) continue;
-      tryPlaceTree(i, side, ROAD_W / 2 + 7.2 + Math.random() * 6.8, 3.6, 0.10, 0.22, 1.00, 1.80, 0.95, true);
+      tryPlaceTree(i, side, ROAD_W / 2 + 9.2 + Math.random() * 8.5, 4.2, 0.08, 0.18, 1.75, 2.85, 0.85, true);
     }
   }
-  // Row 3: Deep roadside forest band (14m-68m from road)
-  for (let k = 0; k < 7500; k++) {
+  // Row 3: Deep roadside-to-hillside forest band (18m-95m from road)
+  for (let k = 0; k < 4200; k++) {
     const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
-    tryPlaceTree(i, side, ROAD_W / 2 + 14 + Math.pow(Math.random(), 1.15) * 54, 10.0, 0.0, 0.09, 0.95, 1.85, 1.0, true);
+    tryPlaceTree(i, side, ROAD_W / 2 + 18 + Math.pow(Math.random(), 1.1) * 78, 14.0, 0.0, 0.08, 1.85, 3.05, 1.0, true);
   }
-  // Row 4: Vast alpine wilderness & mountain hillside canopy (60m-240m deep across the entire map)
-  for (let k = 0; k < 14000; k++) {
-    const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
-    tryPlaceTree(i, side, ROAD_W / 2 + 58 + Math.random() * 190, 26.0, 0.0, 0.05, 0.92, 1.95, 1.0, false);
+  // Row 4: Full alpine forest blanketing all 4 giant northern mountains!
+  const MTN_PEAKS = [[-2300, -4000, 1180], [-800, -4600, 1240], [950, -4500, 1220], [2400, -3800, 1160]];
+  for (let k = 0; k < 5600; k++) {
+    const [px, pz, pr] = MTN_PEAKS[k % 4];
+    const ang = Math.random() * Math.PI * 2;
+    const rad = Math.sqrt(Math.random()) * pr * 1.25;
+    const x = px + Math.cos(ang) * rad;
+    const z = pz + Math.sin(ang) * rad;
+    placeTreeAt(x, z, 0, 1, Math.random() * 0.06, 1.95, 3.35, false, false, true);
+  }
+  // Row 5: Island-wide hills, ridges & valleys forest across the whole map
+  for (let k = 0; k < 5600; k++) {
+    const x = (Math.random() - 0.5) * 9000;
+    const z = (Math.random() - 0.5) * 11600;
+    placeTreeAt(x, z, 0, 1, Math.random() * 0.06, 1.85, 3.20, false, false, false);
   }
   const addSpecies = (buckets, tGeo, tMat, cGeo, cMat) => {
     for (let bi = 0; bi < buckets.length; bi++) {
@@ -4702,15 +4718,15 @@ class PistonEngineProcessor extends AudioWorkletProcessor {
     const dCrank = (rpm / 60) * Math.PI * 2 / sampleRate;
     const rpmNorm = Math.min(1, Math.max(0, (rpm - 750) / 7000));
     const fireHz = Math.max(12, (rpm / 120) * this.cyl);
-    // Strictly damped spring-mass exhaust manifold chamber (zero feedback comb ringing!)
-    const basePipeHz = Math.max(54, Math.min(108, 440 / Math.max(3.5, this.pipeMs)));
-    const fRes = basePipeHz + rpmNorm * 165 + this.bark * 26 + thr * 32;
-    const w = Math.min(0.45, (2 * Math.PI * fRes) / sampleRate);
+    // Strictly damped spring-mass exhaust manifold chamber (deeper & calmer when slow, higher & louder on gas!)
+    const basePipeHz = Math.max(50, Math.min(102, 420 / Math.max(3.5, this.pipeMs)));
+    const fRes = basePipeHz * (0.82 + thr * 0.36) + rpmNorm * 195 + this.bark * 28 + thr * 90;
+    const w = Math.min(0.46, (2 * Math.PI * fRes) / sampleRate);
     const w2 = w * w;
-    const damp = 0.28 + (1 - thr) * 0.08; // heavy natural muffler damping — impossible to self-oscillate
-    // Warm 2-pole muffler lowpass keeps energy in rich 45-1050 Hz real-exhaust band (zero EV whine)
-    const mufHz = 165 + thr * 460 + rpmNorm * 520 + this.bark * 115;
-    const mufA = Math.min(0.35, (2 * Math.PI * mufHz) / sampleRate);
+    const damp = 0.27 + (1 - thr) * 0.11; // heavy natural muffler damping — impossible to self-oscillate
+    // Warm 2-pole muffler lowpass: quiet/deep when slow/off-gas, opens wide for aggressive high roar on gas
+    const mufHz = 115 + rpmNorm * 490 + thr * 760 + this.bark * 115;
+    const mufA = Math.min(0.42, (2 * Math.PI * mufHz) / sampleRate);
     // Firing-rate-adaptive decay so individual piston blasts stay crisp and never pile up into DC rail at high RPM
     const pTau = Math.max(0.0009, Math.min(0.011, 0.34 / fireHz));
     const puffTau = Math.max(0.0014, Math.min(0.015, 0.48 / fireHz));
@@ -4725,10 +4741,10 @@ class PistonEngineProcessor extends AudioWorkletProcessor {
       while (this.nextFireIdx < this.angles.length && this.crank >= this.angles[this.nextFireIdx]) {
         const cv = this.cylVar[this.nextFireIdx] || 1.0;
         const jit = 0.86 + this.rand() * 0.24;
-        const hit = (0.76 + thr * 0.82) * cv * jit * cylScale;
+        const hit = (0.50 + thr * 1.15) * cv * jit * cylScale;
         this.pulse += hit;
-        this.puffEnv += (0.55 + thr * 0.90) * cv * jit * cylScale;
-        this.mechEnv += (0.34 + thr * 0.42) * jit * cylScale;
+        this.puffEnv += (0.34 + thr * 1.25) * cv * jit * cylScale;
+        this.mechEnv += (0.22 + thr * 0.56) * jit * cylScale;
         this.nextFireIdx++;
       }
       this.pulse *= pDecay;
@@ -4737,26 +4753,26 @@ class PistonEngineProcessor extends AudioWorkletProcessor {
       // Remove DC bias BEFORE saturation so combustion stays bipolar AC pressure wave at 800-8000 RPM!
       this.pDc += dcA * (this.pulse - this.pDc);
       const acPulse = this.pulse - this.pDc;
-      // 4-stroke crank-rotation sub-thump (gives authentic chesty idle chug & mid-RPM growl)
-      const subChug = (Math.sin(this.crank) * 0.26 + Math.sin(this.crank * 0.5) * 0.20 + Math.sin(this.crank * 2.0) * 0.14) * (0.55 + thr * 0.45);
+      // 4-stroke crank-rotation sub-thump + brighter on-gas harmonic roar
+      const subChug = (Math.sin(this.crank) * (0.20 + thr * 0.16) + Math.sin(this.crank * 0.5) * 0.18 + Math.sin(this.crank * 2.0) * (0.08 + thr * 0.22)) * (0.45 + thr * 0.65);
       // Warm low-passed exhaust gas puff + soft mechanical iron knock
       const rnd = this.rand();
       this.nLp += 0.16 * (rnd - this.nLp);
-      const puff = this.nLp * this.puffEnv * 1.1;
+      const puff = this.nLp * this.puffEnv * 1.15;
       this.mLp += 0.20 * (rnd * this.mechEnv - this.mLp);
       // Excite damped exhaust chamber (spring-mass low-mid resonator)
-      const drive = acPulse * 1.55 + puff * 0.85 + subChug;
+      const drive = acPulse * 1.55 + puff * 0.88 + subChug;
       this.resV += (drive - this.resX) * w2 - this.resV * (2 * damp * w);
       this.resX += this.resV;
       // Warm asymmetric muffler saturation + 2-pole lowpass (kills any high-frequency hiss/whine)
-      const raw = this.resX * 1.10 + acPulse * 0.55 + puff * 0.55 + this.mLp * 0.35;
-      const sat = Math.tanh((raw + 0.08 * raw * raw) * (1.35 + thr * 0.95));
+      const raw = this.resX * 1.12 + acPulse * (0.45 + thr * 0.28) + puff * 0.58 + this.mLp * 0.35;
+      const sat = Math.tanh((raw + 0.08 * raw * raw) * (1.20 + thr * 1.25));
       this.muf1 += mufA * (sat - this.muf1);
       this.muf2 += mufA * (this.muf1 - this.muf2);
       // DC block + safe limiter
       this.hp = 0.996 * (this.hp + this.muf2 - this.lastOut);
       this.lastOut = this.muf2;
-      const sOut = this.hp * gain * 1.25;
+      const sOut = this.hp * gain * 1.32;
       out[i] = sOut > 0.92 ? 0.92 : (sOut < -0.92 ? -0.92 : sOut);
     }
     return true;
@@ -4836,21 +4852,23 @@ function updateAudio() {
   const idleRpm = car.rpm + (isIdle ? (Math.sin(simTime * 4.8) * 24 + Math.sin(simTime * 11.3) * 11) : 0);
   const freq = (idleRpm / 60 * 0.9) * CAR_SPECS[carIdx].pitch;
   const isMute = muted || paused || !started;
+  const speed = Math.hypot(car.vx, car.vz), slip = Math.abs(car.vR);
+  const speedNorm = clamp(speed / 55, 0, 1);
   if (audio.pistonNode) {
     audio.g.gain.setTargetAtTime(0, t, 0.04);
     audio.pistonNode.parameters.get('rpm').setTargetAtTime(idleRpm, t, 0.03);
-    audio.pistonNode.parameters.get('throttle').setTargetAtTime(car.throttle, t, 0.04);
-    audio.pistonNode.parameters.get('gain').setTargetAtTime(isMute ? 0 : (0.64 + car.throttle * 0.34), t, 0.05);
+    audio.pistonNode.parameters.get('throttle').setTargetAtTime(car.throttle, t, 0.035);
+    const engGain = 0.22 + speedNorm * 0.24 + car.throttle * (0.48 + speedNorm * 0.14);
+    audio.pistonNode.parameters.get('gain').setTargetAtTime(isMute ? 0 : Math.min(0.98, engGain), t, 0.05);
   } else {
     audio.o1.frequency.setTargetAtTime(freq, t, 0.04);
     audio.o2.frequency.setTargetAtTime(freq * 0.5, t, 0.04);
     if (audio.oSub) audio.oSub.frequency.setTargetAtTime(freq * 0.25, t, 0.04);
-    audio.f.frequency.setTargetAtTime(160 + idleRpm * 0.09 + car.throttle * 280, t, 0.05);
-    audio.g.gain.setTargetAtTime(isMute ? 0 : 0.075 + car.throttle * 0.065, t, 0.08);
+    audio.f.frequency.setTargetAtTime(125 + idleRpm * 0.09 + car.throttle * 420, t, 0.05);
+    audio.g.gain.setTargetAtTime(isMute ? 0 : (0.025 + speedNorm * 0.03 + car.throttle * 0.10), t, 0.06);
   }
   // Mute pure-sine high-frequency whistle (removed EV motor whine)
   audio.tbg.gain.setTargetAtTime(0, t, 0.04);
-  const speed = Math.hypot(car.vx, car.vz), slip = Math.abs(car.vR);
   audio.nf.frequency.setTargetAtTime(slip > 3 ? 1150 : 480, t, 0.08);
   audio.ng.gain.setTargetAtTime(isMute ? 0 : Math.min(0.14, speed * speed * 0.00003 + (slip > 3 ? 0.06 : 0)), t, 0.12);
   if (gameMode === 'trouble' && !isMute && !busted && troubleCountdown <= 0 && troubleWarmup <= 0 && cops.length) {
@@ -5582,7 +5600,7 @@ function loopStep() {
       const gx = car.x, gz = car.z;
       for (let i = 0; i < treeChunkMeshes.length; i++) {
         const tm = treeChunkMeshes[i];
-        tm.visible = ((tm.userData.cx - gx) ** 2 + (tm.userData.cz - gz) ** 2) < 129600;
+        tm.visible = ((tm.userData.cx - gx) ** 2 + (tm.userData.cz - gz) ** 2) < 360000;
       }
       for (let i = 0; i < plantChunkMeshes.length; i++) {
         const pm = plantChunkMeshes[i];
