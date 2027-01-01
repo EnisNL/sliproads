@@ -1761,13 +1761,15 @@ function buildTrees() {
     map: makeBirchBarkTex(), roughness: 0.92, metalness: 0.0, envMapIntensity: 0.0,
   });
 
-  // 1. Full-Canopy Broadleaf Oak / Maple (dense lower & upper leaf clusters blocking sightlines)
+  // 1. Full-Canopy Broadleaf Oak / Maple (straight upright trunk + graceful overarching +Z branches reaching over road)
   const barkParts = [
     colorize(new THREE.CylinderGeometry(0.28, 0.52, 0.9, 8).translate(0, 0.45, 0), 0x3b2716),
-    colorize(new THREE.CylinderGeometry(0.17, 0.32, 3.3, 8).translate(0, 1.9, 0), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.17, 0.32, 3.4, 8).translate(0, 1.95, 0), 0x4b331f),
     colorize(new THREE.CylinderGeometry(0.08, 0.16, 2.3, 6).rotateZ(0.58).translate(-0.78, 3.4, 0.25), 0x4b331f),
     colorize(new THREE.CylinderGeometry(0.08, 0.16, 2.2, 6).rotateZ(-0.52).translate(0.75, 3.3, -0.25), 0x4b331f),
-    colorize(new THREE.CylinderGeometry(0.07, 0.14, 2.0, 6).rotateX(0.50).translate(0.12, 3.45, 0.70), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.07, 0.14, 2.2, 6).rotateX(0.72).translate(0.08, 3.55, 0.95), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.05, 0.10, 2.2, 5).rotateX(1.18).translate(0.10, 4.15, 2.25), 0x4b331f),
+    colorize(new THREE.CylinderGeometry(0.05, 0.09, 1.9, 5).rotateX(1.08).rotateY(0.28).translate(0.55, 4.35, 1.85), 0x4b331f),
     colorize(new THREE.CylinderGeometry(0.07, 0.13, 1.9, 6).rotateX(-0.48).translate(-0.15, 3.55, -0.65), 0x4b331f),
     colorize(new THREE.CylinderGeometry(0.06, 0.11, 1.6, 6).rotateZ(0.22).translate(-0.18, 4.35, 0.08), 0x4b331f),
   ];
@@ -1775,9 +1777,9 @@ function buildTrees() {
 
   const leafCards = [];
   const clusterPos = [
-    [0.0,  4.8,  0.0, 5.0], [-1.8, 3.6, 0.7, 4.1], [1.8, 3.7, -0.7, 4.1],
-    [0.5,  3.8,  1.8, 4.0], [-0.5, 3.9, -1.8, 4.0], [0.9, 5.8, 0.3, 3.8],
-    [-0.9, 5.6, -0.4, 3.8], [0.0, 6.6, 0.0, 3.4], [0.0, 2.9, 0.0, 3.8],
+    [0.0,  4.8,  0.3, 5.0], [-1.8, 3.7, 0.8, 4.1], [1.8, 3.8, -0.5, 4.1],
+    [0.4,  4.1,  2.7, 4.3], [-0.5, 4.0, -1.6, 3.9], [0.9, 5.8, 0.9, 3.9],
+    [-0.9, 5.6,  0.2, 3.8], [0.0, 6.5, 0.6, 3.5], [0.2, 3.8, 3.7, 3.6],
   ];
   for (let ci = 0; ci < clusterPos.length; ci++) {
     const [cx, cy, cz, sz] = clusterPos[ci];
@@ -1795,7 +1797,7 @@ function buildTrees() {
     roughness: 0.92, metalness: 0.0, envMapIntensity: 0.0,
   });
 
-  // 2. Tall Dense Alpine Spruce / Fir (7 drooping bough tiers starting low at 1.3m to form an opaque forest wall)
+  // 2. Tall Dense Alpine Spruce / Fir (straight vertical trunk + upper +Z boughs reaching gracefully over road)
   const spruceTrunkGeo = colorize(new THREE.CylinderGeometry(0.06, 0.34, 9.2, 6).translate(0, 4.6, 0), 0x3f2a19).toNonIndexed();
   const spruceCards = [];
   for (let tier = 0; tier < 5; tier++) {
@@ -1804,10 +1806,12 @@ function buildTrees() {
     const bCount = tier < 3 ? 4 : 3;
     for (let b = 0; b < bCount; b++) {
       const a = (b / bCount) * Math.PI * 2 + tier * 0.72;
-      const bg = new THREE.PlaneGeometry(rad * 1.55, rad * 1.75, 1, 1);
-      bg.rotateX(0.70 + tier * 0.05);
+      const roadFacing = tier >= 1 ? Math.max(0, Math.cos(a)) : 0;
+      const reach = roadFacing * (0.85 + tier * 0.25);
+      const bg = new THREE.PlaneGeometry(rad * 1.55, rad * (1.75 + roadFacing * 0.28), 1, 1);
+      bg.rotateX(0.70 + tier * 0.05 + roadFacing * 0.18);
       bg.rotateY(a);
-      bg.translate(Math.sin(a) * rad * 0.34, ty, Math.cos(a) * rad * 0.34);
+      bg.translate(Math.sin(a) * rad * 0.34, ty - roadFacing * 0.18, Math.cos(a) * rad * 0.34 + reach);
       spruceCards.push(bg.toNonIndexed());
     }
   }
@@ -1817,25 +1821,29 @@ function buildTrees() {
     roughness: 0.92, metalness: 0.0, envMapIntensity: 0.0,
   });
 
-  // 3. Silver Birch / Golden Autumn Beech (white-speckled slender trunk + golden-olive dense foliage)
+  // 3. Silver Birch / Golden Autumn Beech (straight white-speckled trunk + bending upper +Z limbs)
   const birchTrunkGeo = mergeGeometries([
     new THREE.CylinderGeometry(0.11, 0.24, 5.4, 7).translate(0, 2.7, 0),
     new THREE.CylinderGeometry(0.05, 0.10, 2.2, 5).rotateZ(0.42).translate(-0.55, 4.3, 0.15),
     new THREE.CylinderGeometry(0.05, 0.10, 2.1, 5).rotateZ(-0.38).translate(0.52, 4.5, -0.15),
+    new THREE.CylinderGeometry(0.04, 0.09, 2.3, 5).rotateX(0.95).translate(0.0, 4.5, 1.15),
+    new THREE.CylinderGeometry(0.03, 0.06, 2.0, 5).rotateX(1.28).translate(0.12, 4.65, 2.45),
   ].map((g) => g.index ? g.toNonIndexed() : g));
   const autumnCanopyMat = new THREE.MeshStandardMaterial({
     map: makeLeafClusterTex('autumn'), alphaTest: 0.36, side: THREE.DoubleSide,
     roughness: 0.92, metalness: 0.0, envMapIntensity: 0.0,
   });
 
-  // 4. Towering Mountain Pine (tall crooked trunk + irregular layered pine umbrellas)
+  // 4. Towering Mountain Pine (straight tall trunk + sweeping upper +Z limbs & overhanging pine umbrellas)
   const pineTrunkGeo = mergeGeometries([
-    colorize(new THREE.CylinderGeometry(0.14, 0.36, 7.6, 7).rotateZ(0.04).translate(0.15, 3.8, 0), 0x5c3622),
+    colorize(new THREE.CylinderGeometry(0.14, 0.36, 7.6, 7).translate(0, 3.8, 0), 0x5c3622),
     colorize(new THREE.CylinderGeometry(0.06, 0.12, 2.4, 5).rotateZ(0.75).translate(-0.9, 5.8, 0.2), 0x5c3622),
     colorize(new THREE.CylinderGeometry(0.06, 0.12, 2.3, 5).rotateZ(-0.70).translate(0.95, 6.2, -0.25), 0x5c3622),
+    colorize(new THREE.CylinderGeometry(0.05, 0.11, 2.6, 5).rotateX(1.08).translate(0.05, 6.2, 1.25), 0x5c3622),
+    colorize(new THREE.CylinderGeometry(0.04, 0.08, 2.2, 5).rotateX(1.32).translate(0.08, 6.35, 2.55), 0x5c3622),
   ].map((g) => g.index ? g.toNonIndexed() : g));
   const pineCards = [];
-  for (const [cx, cy, cz, sz] of [[0, 7.8, 0, 4.6], [-1.5, 6.4, 0.5, 3.6], [1.6, 6.7, -0.5, 3.6], [0.2, 5.4, 1.3, 3.2], [-0.3, 5.2, -1.3, 3.2]]) {
+  for (const [cx, cy, cz, sz] of [[0, 7.8, 0.5, 4.6], [-1.5, 6.4, 0.7, 3.6], [1.6, 6.7, -0.3, 3.6], [0.2, 6.1, 2.6, 3.8], [-0.3, 5.4, -1.2, 3.2]]) {
     for (let k = 0; k < 3; k++) {
       const card = new THREE.PlaneGeometry(sz, sz * 0.85, 1, 1);
       card.rotateX(k === 2 ? 1.25 : 0.45);
@@ -1881,13 +1889,14 @@ function buildTrees() {
     roughness: 0.90, metalness: 0.0, envMapIntensity: 0.0,
   });
 
-  // 6. Japanese Sakura (Pink Cherry Blossom) Tree — dark sculptural trunk + soft pink blossom canopy
+  // 6. Japanese Sakura (Pink Cherry Blossom) Tree — straight upright trunk + graceful sweeping +Z blossom branches
   const sakuraTrunkGeo = mergeGeometries([
     colorize(new THREE.CylinderGeometry(0.24, 0.44, 0.85, 8).translate(0, 0.42, 0), 0x311e24),
-    colorize(new THREE.CylinderGeometry(0.15, 0.28, 3.0, 8).rotateZ(0.08).translate(0.1, 1.8, 0), 0x3d252c),
+    colorize(new THREE.CylinderGeometry(0.15, 0.28, 3.1, 8).translate(0, 1.85, 0), 0x3d252c),
     colorize(new THREE.CylinderGeometry(0.07, 0.14, 2.5, 6).rotateZ(0.72).translate(-0.95, 3.4, 0.28), 0x3d252c),
     colorize(new THREE.CylinderGeometry(0.07, 0.14, 2.4, 6).rotateZ(-0.68).translate(0.92, 3.35, -0.25), 0x3d252c),
-    colorize(new THREE.CylinderGeometry(0.06, 0.12, 2.1, 6).rotateX(0.62).translate(0.15, 3.5, 0.82), 0x3d252c),
+    colorize(new THREE.CylinderGeometry(0.06, 0.12, 2.3, 6).rotateX(0.84).translate(0.10, 3.55, 1.05), 0x3d252c),
+    colorize(new THREE.CylinderGeometry(0.04, 0.09, 2.3, 5).rotateX(1.24).translate(0.12, 4.10, 2.45), 0x3d252c),
     colorize(new THREE.CylinderGeometry(0.06, 0.12, 2.1, 6).rotateX(-0.60).translate(-0.14, 3.55, -0.78), 0x3d252c),
   ].map((g) => g.index ? g.toNonIndexed() : g));
   const sakuraCanopyMat = new THREE.MeshStandardMaterial({
@@ -1907,7 +1916,7 @@ function buildTrees() {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qTilt = new THREE.Quaternion(), qSpin = new THREE.Quaternion(), qFlat = new THREE.Quaternion();
   const sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), xAxis = new THREE.Vector3(1, 0, 0);
 
-  const placeTreeAt = (x, z, inX, inZ, lean, scaleMin, scaleMax, addAo, addCollider, mtnBias = false) => {
+  const placeTreeAt = (x, z, inX, inZ, faceRoad, scaleMin, scaleMax, addAo, addCollider, mtnBias = false) => {
     if (Math.abs(x) > HALF - 40 || Math.abs(z) > HALF - 40) return;
     const nr = nearestAnyRoad(x, z, 1);
     if (nr && nr.d < nr.w / 2 + 3.6) return;
@@ -1917,10 +1926,11 @@ function buildTrees() {
     const slope = (Math.abs(sampleTerrain(x + 3, z) - sampleTerrain(x - 3, z)) + Math.abs(sampleTerrain(x, z + 3) - sampleTerrain(x, z - 3))) / 6;
     if (slope > 1.15) return;
     const s = scaleMin + Math.random() * (scaleMax - scaleMin);
-    q.setFromAxisAngle(up, Math.atan2(inX, inZ));
-    qTilt.setFromAxisAngle(xAxis, lean);
-    qSpin.setFromAxisAngle(up, Math.random() * Math.PI * 2);
-    q.multiply(qTilt).multiply(qSpin);
+    // Keep EVERY tree trunk straight upright! Roadside trees orient their arching +Z branches over the road.
+    const yaw = faceRoad ? (Math.atan2(inX, inZ) + (Math.random() - 0.5) * 0.42) : (Math.random() * Math.PI * 2);
+    q.setFromAxisAngle(up, yaw);
+    qTilt.setFromAxisAngle(xAxis, (Math.random() - 0.5) * 0.04);
+    q.multiply(qTilt);
     m4.compose(p.set(x, h - 0.65, z), q, sc.set(s, s * (1.05 + Math.random() * 0.38), s));
     const cx = clamp(Math.floor((x + HALF) / CSZ), 0, CHUNKS - 1);
     const cz = clamp(Math.floor((z + HALF) / CSZ), 0, CHUNKS - 1);
@@ -1947,36 +1957,35 @@ function buildTrees() {
     }
   };
 
-  const tryPlaceTree = (i, side, off, jitterAmt, leanMin, leanMax, scaleMin, scaleMax, denseChance = 1.0, addCollider = true) => {
+  const tryPlaceTree = (i, side, off, jitterAmt, faceRoad, scaleMin, scaleMax, denseChance = 1.0, addCollider = true) => {
     if (denseChance < 1.0 && Math.random() > denseChance) return;
     const x = RX[i] + NX[i] * off * side + (Math.random() - 0.5) * jitterAmt;
     const z = RZ[i] + NZ[i] * off * side + (Math.random() - 0.5) * jitterAmt;
-    const lean = leanMin + Math.random() * (leanMax - leanMin);
-    placeTreeAt(x, z, -NX[i] * side, -NZ[i] * side, lean, scaleMin, scaleMax, off < 55, addCollider, false);
+    placeTreeAt(x, z, -NX[i] * side, -NZ[i] * side, faceRoad, scaleMin, scaleMax, off < 55, addCollider, false);
   };
 
-  // Row 1: Towering overarching roadside trees (~25% fewer than before, WAY bigger scale 1.7-2.65x)
+  // Row 1: Straight upright trunks along the road with ONLY upper branches/boughs bending over the road!
   const step1 = Math.max(1, Math.round(5.4 / SP));
   for (let i = 0; i < M; i += step1) {
     for (const side of [-1, 1]) {
       const glimpse = Math.sin(i * 0.035 + side * 1.7) > 0.85;
       if (glimpse) continue;
-      tryPlaceTree(i, side, ROAD_W / 2 + 4.0 + Math.random() * 2.8, 2.4, 0.16, 0.28, 1.70, 2.65, 1.0, true);
+      tryPlaceTree(i, side, ROAD_W / 2 + 4.0 + Math.random() * 2.8, 2.4, true, 1.70, 2.65, 1.0, true);
     }
   }
-  // Row 2: Staggered towering forest wall behind Row 1
+  // Row 2: Staggered towering forest wall behind Row 1 (upright trunks, upper branches angled toward road)
   const step2 = Math.max(1, Math.round(6.6 / SP));
   for (let i = 1; i < M; i += step2) {
     for (const side of [-1, 1]) {
       const glimpse = Math.sin(i * 0.035 + side * 1.7) > 0.88;
       if (glimpse) continue;
-      tryPlaceTree(i, side, ROAD_W / 2 + 9.2 + Math.random() * 8.5, 4.2, 0.08, 0.18, 1.75, 2.85, 0.85, true);
+      tryPlaceTree(i, side, ROAD_W / 2 + 9.2 + Math.random() * 8.5, 4.2, true, 1.75, 2.85, 0.85, true);
     }
   }
   // Row 3: Deep roadside-to-hillside forest band (18m-95m from road)
   for (let k = 0; k < 4200; k++) {
     const i = Math.floor(Math.random() * M), side = Math.random() < 0.5 ? -1 : 1;
-    tryPlaceTree(i, side, ROAD_W / 2 + 18 + Math.pow(Math.random(), 1.1) * 78, 14.0, 0.0, 0.08, 1.85, 3.05, 1.0, true);
+    tryPlaceTree(i, side, ROAD_W / 2 + 18 + Math.pow(Math.random(), 1.1) * 78, 14.0, false, 1.85, 3.05, 1.0, true);
   }
   // Row 4: Full alpine forest blanketing all 4 giant northern mountains!
   const MTN_PEAKS = [[-2300, -4000, 1180], [-800, -4600, 1240], [950, -4500, 1220], [2400, -3800, 1160]];
@@ -1986,13 +1995,13 @@ function buildTrees() {
     const rad = Math.sqrt(Math.random()) * pr * 1.25;
     const x = px + Math.cos(ang) * rad;
     const z = pz + Math.sin(ang) * rad;
-    placeTreeAt(x, z, 0, 1, Math.random() * 0.06, 1.95, 3.35, false, false, true);
+    placeTreeAt(x, z, 0, 1, false, 1.95, 3.35, false, false, true);
   }
   // Row 5: Island-wide hills, ridges & valleys forest across the whole map
   for (let k = 0; k < 5600; k++) {
     const x = (Math.random() - 0.5) * 9000;
     const z = (Math.random() - 0.5) * 11600;
-    placeTreeAt(x, z, 0, 1, Math.random() * 0.06, 1.85, 3.20, false, false, false);
+    placeTreeAt(x, z, 0, 1, false, 1.85, 3.20, false, false, false);
   }
   const addSpecies = (buckets, tGeo, tMat, cGeo, cMat) => {
     for (let bi = 0; bi < buckets.length; bi++) {
